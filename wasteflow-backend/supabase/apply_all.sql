@@ -644,4 +644,8 @@ ON storage.objects FOR UPDATE TO authenticated
 USING (bucket_id = 'collection-photos')
 WITH CHECK (bucket_id = 'collection-photos');
 
+-- Trip-level wet / dry waste totals for dashboard editing
+ALTER TABLE public.collection_trips
+  ADD COLUMN IF NOT EXISTS wet_collected_kg numeric NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS dry_collected_kg numeric NOT NULL DEFAULT 0;
 
