@@ -52,12 +52,11 @@ function addDaysISO(iso: string, days: number) {
 }
 
 function toDisplayAmount(kgValue: number, unit: "kg" | "ton"): string {
-  if (!Number.isFinite(kgValue) || kgValue === 0) return "";
+  const n = Number.isFinite(kgValue) ? kgValue : 0;
   if (unit === "ton") {
-    const t = kgValue / KG_PER_TON;
-    return String(Number(t.toFixed(4)));
+    return String(Number((n / KG_PER_TON).toFixed(4)));
   }
-  return String(Number(kgValue.toFixed(2)));
+  return String(Number(n.toFixed(2)));
 }
 
 function toKg(amount: string, unit: "kg" | "ton"): number {
@@ -408,7 +407,6 @@ function TripsHistoryPage() {
                   value={form.wet}
                   onChange={(e) => setForm((f) => ({ ...f, wet: e.target.value }))}
                   placeholder="0"
-                  required
                 />
               </div>
               <div className="space-y-1.5">
@@ -421,7 +419,6 @@ function TripsHistoryPage() {
                   value={form.dry}
                   onChange={(e) => setForm((f) => ({ ...f, dry: e.target.value }))}
                   placeholder="0"
-                  required
                 />
               </div>
             </div>
