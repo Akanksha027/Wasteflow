@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarPlus, Download } from "lucide-react";
+import { CalendarPlus, Download, Pencil } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader, LoadingRows, EmptyState } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
@@ -17,8 +17,17 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { downloadCsv, formatDate, formatDateTime, kg, todayISO } from "@/lib/format";
-import { qk } from "@/lib/api";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { useAuth } from "@/hooks/useAuth";
+import { downloadCsv, formatDate, formatDateTime, kg, kgAndTonnes, todayISO } from "@/lib/format";
+import { qk, useSaveRow } from "@/lib/api";
 
 export const Route = createFileRoute("/_authenticated/trips-history")({
   head: () => ({
@@ -30,6 +39,8 @@ export const Route = createFileRoute("/_authenticated/trips-history")({
   component: TripsHistoryPage,
 });
 
+const KG_PER_TON = 1000;
+
 function addDaysISO(iso: string, days: number) {
   const [y, m, d] = iso.split("-").map(Number);
   const dt = new Date(y, m - 1, d);
@@ -40,13 +51,33 @@ function addDaysISO(iso: string, days: number) {
   return `${yy}-${mm}-${dd}`;
 }
 
+function toDisplayAmount(kgValue: number, unit: "kg" | "ton"): string {
+  const n = Number.isFinite(kgValue) ? kgValue : 0;
+  if (unit === "ton") {
+    return String(Number((n / KG_PER_TON).toFixed(4)));
+  }
+  return String(Number(n.toFixed(2)));
+}
+
+function toKg(amount: string, unit: "kg" | "ton"): number {
+  const n = Number(amount);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return unit === "ton" ? n * KG_PER_TON : n;
+}
+
 function TripsHistoryPage() {
+  const { isManager } = useAuth();
   const today = todayISO();
   const [from, setFrom] = useState(addDaysISO(today, -30));
   const [to, setTo] = useState(today);
   const [routeId, setRouteId] = useState("all");
   const [status, setStatus] = useState("all");
   const [search, setSearch] = useState("");
+
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<any>(null);
+  const [unit, setUnit] = useState<"kg" | "ton">("kg");
+  const [form, setForm] = useState({ wet: "", dry: "", notes: "" });
 
   const routes = useQuery({
     queryKey: qk.routes,
@@ -71,6 +102,8 @@ function TripsHistoryPage() {
     },
   });
 
+  const save = useSaveRow("collection_trips", [["trips", "history"], qk.trips]);
+
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
     if (!q) return trips.data ?? [];
@@ -85,9 +118,36 @@ function TripsHistoryPage() {
     return {
       count: list.length,
       completed: list.filter((t: any) => t.status === "completed").length,
+      wet: list.reduce((a: number, t: any) => a + Number(t.wet_collected_kg ?? 0), 0),
+      dry: list.reduce((a: number, t: any) => a + Number(t.dry_collected_kg ?? 0), 0),
       kg: list.reduce((a: number, t: any) => a + Number(t.total_collected_kg ?? 0), 0),
     };
   }, [filtered]);
+
+  const wetKg = toKg(form.wet, unit);
+  const dryKg = toKg(form.dry, unit);
+  const totalKg = wetKg + dryKg;
+
+  const openEdit = (trip: any) => {
+    setEditing(trip);
+    setUnit("kg");
+    setForm({
+      wet: toDisplayAmount(Number(trip.wet_collected_kg ?? 0), "kg"),
+      dry: toDisplayAmount(Number(trip.dry_collected_kg ?? 0), "kg"),
+      notes: trip.notes ?? "",
+    });
+    setOpen(true);
+  };
+
+  const switchUnit = (next: "kg" | "ton") => {
+    if (next === unit) return;
+    setForm((f) => ({
+      ...f,
+      wet: toDisplayAmount(toKg(f.wet, unit), next),
+      dry: toDisplayAmount(toKg(f.dry, unit), next),
+    }));
+    setUnit(next);
+  };
 
   const exportCsv = () => {
     downloadCsv(
@@ -98,7 +158,9 @@ function TripsHistoryPage() {
         vehicle: t.vehicles?.vehicle_number ?? "",
         driver: t.employees?.full_name ?? "",
         status: t.status,
-        kg: t.total_collected_kg ?? 0,
+        wet_kg: t.wet_collected_kg ?? 0,
+        dry_kg: t.dry_collected_kg ?? 0,
+        total_kg: t.total_collected_kg ?? 0,
         started: t.started_at ?? "",
         ended: t.ended_at ?? "",
         notes: t.notes ?? "",
@@ -110,7 +172,7 @@ function TripsHistoryPage() {
     <div>
       <PageHeader
         title="Trips History"
-        description="Past and completed collection trips. Use Schedule Trips to plan new ones."
+        description="Past and completed collection trips. Edit a trip to record wet, dry, and total waste collected."
         actions={
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" onClick={exportCsv} disabled={!filtered.length}>
@@ -185,12 +247,18 @@ function TripsHistoryPage() {
           <span className="font-semibold text-foreground">{totals.completed}</span> completed
         </span>
         <span>
-          <span className="font-semibold text-foreground">{kg(totals.kg)}</span> collected
+          Wet <span className="font-semibold text-foreground">{kg(totals.wet, 1)}</span>
+        </span>
+        <span>
+          Dry <span className="font-semibold text-foreground">{kg(totals.dry, 1)}</span>
+        </span>
+        <span>
+          Total <span className="font-semibold text-foreground">{kg(totals.kg, 1)}</span>
         </span>
       </div>
 
       <Card>
-        <CardContent className="p-0">
+        <CardContent className="overflow-x-auto p-0">
           {trips.isLoading ? (
             <div className="p-4">
               <LoadingRows />
@@ -216,9 +284,12 @@ function TripsHistoryPage() {
                   <TableHead>Vehicle</TableHead>
                   <TableHead>Driver</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead>Collected</TableHead>
+                  <TableHead className="text-right">Wet</TableHead>
+                  <TableHead className="text-right">Dry</TableHead>
+                  <TableHead className="text-right">Total</TableHead>
                   <TableHead>Started</TableHead>
                   <TableHead>Ended</TableHead>
+                  {isManager ? <TableHead className="text-right">Actions</TableHead> : null}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -234,13 +305,33 @@ function TripsHistoryPage() {
                     <TableCell>
                       <StatusBadge status={t.status} />
                     </TableCell>
-                    <TableCell>{kg(t.total_collected_kg)}</TableCell>
+                    <TableCell className="text-right tabular-nums text-xs">
+                      {kgAndTonnes(t.wet_collected_kg)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-xs">
+                      {kgAndTonnes(t.dry_collected_kg)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-xs font-medium">
+                      {kgAndTonnes(t.total_collected_kg)}
+                    </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
                       {t.started_at ? formatDateTime(t.started_at) : "—"}
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
                       {t.ended_at ? formatDateTime(t.ended_at) : "—"}
                     </TableCell>
+                    {isManager ? (
+                      <TableCell className="text-right">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Edit collection details"
+                          onClick={() => openEdit(t)}
+                        >
+                          <Pencil className="size-4" />
+                        </Button>
+                      </TableCell>
+                    ) : null}
                   </TableRow>
                 ))}
               </TableBody>
@@ -248,6 +339,116 @@ function TripsHistoryPage() {
           )}
         </CardContent>
       </Card>
+
+      <Dialog
+        open={open}
+        onOpenChange={(v) => {
+          setOpen(v);
+          if (!v) setEditing(null);
+        }}
+      >
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Edit collection details</DialogTitle>
+            <DialogDescription>
+              Record wet and dry waste for{" "}
+              <span className="font-medium text-foreground">
+                {editing?.routes?.route_code ?? "this trip"}
+              </span>{" "}
+              on {editing ? formatDate(editing.trip_date) : "—"}. Total is wet + dry.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form
+            className="grid gap-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!editing?.id) return;
+              save.mutate(
+                {
+                  id: editing.id,
+                  values: {
+                    wet_collected_kg: wetKg,
+                    dry_collected_kg: dryKg,
+                    total_collected_kg: totalKg,
+                    notes: form.notes.trim() || null,
+                  },
+                },
+                {
+                  onSuccess: () => {
+                    setOpen(false);
+                    setEditing(null);
+                  },
+                },
+              );
+            }}
+          >
+            <div className="space-y-1.5">
+              <Label>Entry unit</Label>
+              <Select value={unit} onValueChange={(v) => switchUnit(v as "kg" | "ton")}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="kg">Kilograms (kg)</SelectItem>
+                  <SelectItem value="ton">Tonnes (t)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="wet">Wet waste ({unit === "ton" ? "t" : "kg"})</Label>
+                <Input
+                  id="wet"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={form.wet}
+                  onChange={(e) => setForm((f) => ({ ...f, wet: e.target.value }))}
+                  placeholder="0"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="dry">Dry waste ({unit === "ton" ? "t" : "kg"})</Label>
+                <Input
+                  id="dry"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={form.dry}
+                  onChange={(e) => setForm((f) => ({ ...f, dry: e.target.value }))}
+                  placeholder="0"
+                />
+              </div>
+            </div>
+
+            <div className="rounded-md border bg-muted/40 p-3 text-sm">
+              Total waste collected{" "}
+              <span className="font-semibold">{kgAndTonnes(totalKg)}</span>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="trip-notes">Notes (optional)</Label>
+              <Input
+                id="trip-notes"
+                value={form.notes}
+                onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
+                placeholder="Plant tip, weighbridge reading, remarks…"
+              />
+            </div>
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={save.isPending || !editing?.id}>
+                {save.isPending ? "Saving…" : "Save collection"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

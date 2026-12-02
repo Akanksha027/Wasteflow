@@ -304,6 +304,7 @@ export type Database = {
           created_at: string
           created_by: string | null
           driver_id: string | null
+          dry_collected_kg: number
           end_km: number | null
           end_lat: number | null
           end_lng: number | null
@@ -321,11 +322,13 @@ export type Database = {
           updated_at: string
           updated_by: string | null
           vehicle_id: string | null
+          wet_collected_kg: number
         }
         Insert: {
           created_at?: string
           created_by?: string | null
           driver_id?: string | null
+          dry_collected_kg?: number
           end_km?: number | null
           end_lat?: number | null
           end_lng?: number | null
@@ -343,11 +346,13 @@ export type Database = {
           updated_at?: string
           updated_by?: string | null
           vehicle_id?: string | null
+          wet_collected_kg?: number
         }
         Update: {
           created_at?: string
           created_by?: string | null
           driver_id?: string | null
+          dry_collected_kg?: number
           end_km?: number | null
           end_lat?: number | null
           end_lng?: number | null
@@ -365,6 +370,7 @@ export type Database = {
           updated_at?: string
           updated_by?: string | null
           vehicle_id?: string | null
+          wet_collected_kg?: number
         }
         Relationships: [
           {
