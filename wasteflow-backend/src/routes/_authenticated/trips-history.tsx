@@ -65,6 +65,48 @@ function toKg(amount: string, unit: "kg" | "ton"): number {
   return unit === "ton" ? n * KG_PER_TON : n;
 }
 
+function toDatetimeLocal(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function fromDatetimeLocal(value: string): string | null {
+  const v = value.trim();
+  if (!v) return null;
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString();
+}
+
+type EditForm = {
+  trip_date: string;
+  route_id: string;
+  vehicle_id: string;
+  driver_id: string;
+  status: string;
+  started_at: string;
+  ended_at: string;
+  wet: string;
+  dry: string;
+  notes: string;
+};
+
+const EMPTY_EDIT: EditForm = {
+  trip_date: "",
+  route_id: "",
+  vehicle_id: "",
+  driver_id: "",
+  status: "not_started",
+  started_at: "",
+  ended_at: "",
+  wet: "",
+  dry: "",
+  notes: "",
+};
+
 function TripsHistoryPage() {
   const { isManager } = useAuth();
   const today = todayISO();
@@ -77,11 +119,28 @@ function TripsHistoryPage() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [unit, setUnit] = useState<"kg" | "ton">("kg");
-  const [form, setForm] = useState({ wet: "", dry: "", notes: "" });
+  const [form, setForm] = useState<EditForm>(EMPTY_EDIT);
 
   const routes = useQuery({
     queryKey: qk.routes,
     queryFn: async () => (await supabase.from("routes").select("id, route_code, name").order("route_code")).data ?? [],
+  });
+  const vehicles = useQuery({
+    queryKey: qk.vehicles,
+    queryFn: async () =>
+      (await supabase.from("vehicles").select("id, vehicle_number, status, is_archived").order("vehicle_number"))
+        .data ?? [],
+  });
+  const drivers = useQuery({
+    queryKey: ["employees", "drivers"],
+    queryFn: async () =>
+      (
+        await supabase
+          .from("employees")
+          .select("id, full_name, role, is_archived")
+          .eq("role", "driver")
+          .order("full_name")
+      ).data ?? [],
   });
 
   const trips = useQuery({
@@ -103,6 +162,24 @@ function TripsHistoryPage() {
   });
 
   const save = useSaveRow("collection_trips", [["trips", "history"], qk.trips]);
+
+  const vehicleOptions = useMemo(() => {
+    const list = (vehicles.data ?? []).filter(
+      (v: any) => (v.status === "active" && !v.is_archived) || v.id === form.vehicle_id,
+    );
+    if (form.vehicle_id && !list.some((v: any) => v.id === form.vehicle_id) && editing?.vehicles?.vehicle_number) {
+      list.unshift({ id: form.vehicle_id, vehicle_number: editing.vehicles.vehicle_number, status: "inactive" });
+    }
+    return list;
+  }, [vehicles.data, form.vehicle_id, editing]);
+
+  const driverOptions = useMemo(() => {
+    const list = (drivers.data ?? []).filter((d: any) => !d.is_archived || d.id === form.driver_id);
+    if (form.driver_id && !list.some((d: any) => d.id === form.driver_id) && editing?.employees?.full_name) {
+      list.unshift({ id: form.driver_id, full_name: editing.employees.full_name, role: "driver", is_archived: true });
+    }
+    return list;
+  }, [drivers.data, form.driver_id, editing]);
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -132,6 +209,13 @@ function TripsHistoryPage() {
     setEditing(trip);
     setUnit("kg");
     setForm({
+      trip_date: trip.trip_date ?? "",
+      route_id: trip.route_id ?? "",
+      vehicle_id: trip.vehicle_id ?? "",
+      driver_id: trip.driver_id ?? "",
+      status: trip.status ?? "not_started",
+      started_at: toDatetimeLocal(trip.started_at),
+      ended_at: toDatetimeLocal(trip.ended_at),
       wet: toDisplayAmount(Number(trip.wet_collected_kg ?? 0), "kg"),
       dry: toDisplayAmount(Number(trip.dry_collected_kg ?? 0), "kg"),
       notes: trip.notes ?? "",
@@ -172,7 +256,7 @@ function TripsHistoryPage() {
     <div>
       <PageHeader
         title="Trips History"
-        description="Past and completed collection trips. Edit a trip to record wet, dry, and total waste collected."
+        description="Past and completed collection trips. Edit any trip to update route, vehicle, driver, status, times, and waste collected."
         actions={
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" onClick={exportCsv} disabled={!filtered.length}>
@@ -325,7 +409,7 @@ function TripsHistoryPage() {
                         <Button
                           variant="ghost"
                           size="icon"
-                          aria-label="Edit collection details"
+                          aria-label="Edit trip"
                           onClick={() => openEdit(t)}
                         >
                           <Pencil className="size-4" />
@@ -344,18 +428,21 @@ function TripsHistoryPage() {
         open={open}
         onOpenChange={(v) => {
           setOpen(v);
-          if (!v) setEditing(null);
+          if (!v) {
+            setEditing(null);
+            setForm(EMPTY_EDIT);
+          }
         }}
       >
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>Edit collection details</DialogTitle>
+            <DialogTitle>Edit trip</DialogTitle>
             <DialogDescription>
-              Record wet and dry waste for{" "}
+              Update schedule details, assignment, status, times, and waste for{" "}
               <span className="font-medium text-foreground">
                 {editing?.routes?.route_code ?? "this trip"}
-              </span>{" "}
-              on {editing ? formatDate(editing.trip_date) : "—"}. Total is wet + dry.
+              </span>
+              . Total waste is wet + dry.
             </DialogDescription>
           </DialogHeader>
 
@@ -363,11 +450,18 @@ function TripsHistoryPage() {
             className="grid gap-4"
             onSubmit={(e) => {
               e.preventDefault();
-              if (!editing?.id) return;
+              if (!editing?.id || !form.trip_date) return;
               save.mutate(
                 {
                   id: editing.id,
                   values: {
+                    trip_date: form.trip_date,
+                    route_id: form.route_id || null,
+                    vehicle_id: form.vehicle_id || null,
+                    driver_id: form.driver_id || null,
+                    status: form.status,
+                    started_at: fromDatetimeLocal(form.started_at),
+                    ended_at: fromDatetimeLocal(form.ended_at),
                     wet_collected_kg: wetKg,
                     dry_collected_kg: dryKg,
                     total_collected_kg: totalKg,
@@ -378,11 +472,123 @@ function TripsHistoryPage() {
                   onSuccess: () => {
                     setOpen(false);
                     setEditing(null);
+                    setForm(EMPTY_EDIT);
                   },
                 },
               );
             }}
           >
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="trip-date">Date</Label>
+                <Input
+                  id="trip-date"
+                  type="date"
+                  required
+                  value={form.trip_date}
+                  onChange={(e) => setForm((f) => ({ ...f, trip_date: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Status</Label>
+                <Select
+                  value={form.status}
+                  onValueChange={(v) => setForm((f) => ({ ...f, status: v }))}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="not_started">Not started</SelectItem>
+                    <SelectItem value="in_progress">In progress</SelectItem>
+                    <SelectItem value="completed">Completed</SelectItem>
+                    <SelectItem value="cancelled">Cancelled</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label>Route</Label>
+                <Select
+                  value={form.route_id || "__none__"}
+                  onValueChange={(v) => setForm((f) => ({ ...f, route_id: v === "__none__" ? "" : v }))}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select route" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">No route</SelectItem>
+                    {(routes.data ?? []).map((r) => (
+                      <SelectItem key={r.id} value={r.id}>
+                        {r.route_code} · {r.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Vehicle</Label>
+                <Select
+                  value={form.vehicle_id || "__none__"}
+                  onValueChange={(v) => setForm((f) => ({ ...f, vehicle_id: v === "__none__" ? "" : v }))}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Optional" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">No vehicle</SelectItem>
+                    {vehicleOptions.map((v: any) => (
+                      <SelectItem key={v.id} value={v.id}>
+                        {v.vehicle_number}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Driver</Label>
+                <Select
+                  value={form.driver_id || "__none__"}
+                  onValueChange={(v) => setForm((f) => ({ ...f, driver_id: v === "__none__" ? "" : v }))}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Optional" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">No driver</SelectItem>
+                    {driverOptions.map((d: any) => (
+                      <SelectItem key={d.id} value={d.id}>
+                        {d.full_name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="started-at">Started</Label>
+                <Input
+                  id="started-at"
+                  type="datetime-local"
+                  value={form.started_at}
+                  onChange={(e) => setForm((f) => ({ ...f, started_at: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="ended-at">Ended</Label>
+                <Input
+                  id="ended-at"
+                  type="datetime-local"
+                  value={form.ended_at}
+                  onChange={(e) => setForm((f) => ({ ...f, ended_at: e.target.value }))}
+                />
+              </div>
+            </div>
+
             <div className="space-y-1.5">
               <Label>Entry unit</Label>
               <Select value={unit} onValueChange={(v) => switchUnit(v as "kg" | "ton")}>
@@ -442,8 +648,8 @@ function TripsHistoryPage() {
               <Button type="button" variant="outline" onClick={() => setOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={save.isPending || !editing?.id}>
-                {save.isPending ? "Saving…" : "Save collection"}
+              <Button type="submit" disabled={save.isPending || !editing?.id || !form.trip_date}>
+                {save.isPending ? "Saving…" : "Save trip"}
               </Button>
             </DialogFooter>
           </form>

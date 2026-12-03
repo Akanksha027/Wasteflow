@@ -5,6 +5,7 @@ import { ArrowDown, ArrowLeft, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader, LoadingRows, EmptyState } from "@/components/common/PageHeader";
+import { DustbinPinMap } from "@/components/common/DustbinPinMap";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -51,7 +52,7 @@ function RouteDetailPage() {
       const [s, st] = await Promise.all([
         supabase
           .from("route_stops")
-          .select("*, bwgs(id, name, bwg_code, address, ward, daily_expected_kg, latitude, longitude)")
+          .select("*, bwgs(id, name, bwg_code, qr_code, address, ward, daily_expected_kg, latitude, longitude)")
           .eq("route_id", routeId)
           .order("stop_order"),
         supabase.from("daily_bwg_status").select("*").eq("status_date", todayISO()).eq("route_id", routeId),
@@ -220,6 +221,28 @@ function RouteDetailPage() {
         <span>{completion}%</span>
       </div>
 
+      <Card className="mb-4">
+        <CardHeader>
+          <CardTitle className="text-base">Dustbin and QR pins</CardTitle>
+          <p className="text-xs text-muted-foreground">
+            Each stop is pinned at the dustbin’s saved coordinates and labeled with its QR code.
+          </p>
+        </CardHeader>
+        <CardContent>
+          <DustbinPinMap
+            pins={(stops.data ?? []).map((s: any) => ({
+              id: s.bwg_id ?? s.id,
+              name: s.bwgs?.name ?? "Dustbin",
+              qrCode: s.bwgs?.qr_code,
+              latitude: s.bwgs?.latitude,
+              longitude: s.bwgs?.longitude,
+              detail: [s.bwgs?.bwg_code, s.bwgs?.address].filter(Boolean).join(" · "),
+            }))}
+            emptyHint="Stops on this route don’t have a map pin yet. Edit each dustbin and drop the pin on its exact spot."
+          />
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Pickup stops</CardTitle>
@@ -256,7 +279,7 @@ function RouteDetailPage() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium">{s.bwgs?.name}</p>
                   <p className="truncate text-xs text-muted-foreground">
-                    {s.bwgs?.bwg_code} · {s.bwgs?.ward ?? "—"} · {s.bwgs?.address ?? "No address"} · expected{" "}
+                    {s.bwgs?.bwg_code} · QR {s.bwgs?.qr_code ?? "—"} · {s.bwgs?.ward ?? "—"} · {s.bwgs?.address ?? "No address"} · expected{" "}
                     {kg(s.bwgs?.daily_expected_kg)}
                   </p>
                 </div>

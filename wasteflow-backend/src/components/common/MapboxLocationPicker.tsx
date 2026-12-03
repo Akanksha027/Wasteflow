@@ -31,6 +31,8 @@ type Props = {
   onChange: (value: MapboxLocationValue) => void;
   /** When true, selecting a search result also fills address text via onChange.address */
   fillAddress?: boolean;
+  /** Shown on the pin so the QR stays attached to this exact point. */
+  markerLabel?: string;
   className?: string;
 };
 
@@ -39,11 +41,13 @@ export function MapboxLocationPicker({
   longitude,
   onChange,
   fillAddress = true,
+  markerLabel,
   className,
 }: Props) {
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const markerRef = useRef<mapboxgl.Marker | null>(null);
+  const attachRef = useRef<((lngLat: { lng: number; lat: number }) => void) | null>(null);
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [searching, setSearching] = useState(false);
@@ -70,20 +74,40 @@ export function MapboxLocationPicker({
       });
       map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), "top-right");
 
-      const marker = new mapboxgl.Marker({ draggable: true, color: "#ea580c" })
-        .setLngLat([lng, lat])
-        .addTo(map);
+      const hasSaved =
+        latitude != null &&
+        longitude != null &&
+        Number.isFinite(latitude) &&
+        Number.isFinite(longitude);
 
-      marker.on("dragend", () => {
-        const pos = marker.getLngLat();
-        onChange({
-          latitude: Number(pos.lat.toFixed(6)),
-          longitude: Number(pos.lng.toFixed(6)),
-        });
-      });
+      const attachMarker = (lngLat: { lng: number; lat: number }) => {
+        if (!markerRef.current) {
+          const marker = new mapboxgl.Marker({ draggable: true, color: "#ea580c" })
+            .setLngLat([lngLat.lng, lngLat.lat])
+            .addTo(map);
+          if (markerLabel) {
+            marker.setPopup(
+              new mapboxgl.Popup({ offset: 16, closeButton: false }).setText(markerLabel),
+            );
+          }
+          marker.on("dragend", () => {
+            const pos = marker.getLngLat();
+            onChange({
+              latitude: Number(pos.lat.toFixed(6)),
+              longitude: Number(pos.lng.toFixed(6)),
+            });
+          });
+          markerRef.current = marker;
+        } else {
+          markerRef.current.setLngLat([lngLat.lng, lngLat.lat]);
+        }
+      };
+
+      attachRef.current = attachMarker;
+      if (hasSaved) attachMarker({ lng, lat });
 
       map.on("click", (e) => {
-        marker.setLngLat(e.lngLat);
+        attachMarker(e.lngLat);
         onChange({
           latitude: Number(e.lngLat.lat.toFixed(6)),
           longitude: Number(e.lngLat.lng.toFixed(6)),
@@ -101,19 +125,19 @@ export function MapboxLocationPicker({
       const t2 = window.setTimeout(() => map.resize(), 400);
 
       mapRef.current = map;
-      markerRef.current = marker;
 
       return () => {
         window.clearTimeout(t1);
         window.clearTimeout(t2);
         try {
-          marker.remove();
+          markerRef.current?.remove();
           map.remove();
         } catch {
           /* ignore */
         }
         mapRef.current = null;
         markerRef.current = null;
+        attachRef.current = null;
       };
     } catch (err) {
       console.error(err);
@@ -123,16 +147,23 @@ export function MapboxLocationPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasToken, mapFailed]);
 
-  // Sync external lat/lng into map/marker
+  // Sync external lat/lng into map/marker. Creates the pin if search or typed coords arrive first.
   useEffect(() => {
-    if (!mapRef.current || !markerRef.current) return;
+    if (!mapRef.current || !attachRef.current) return;
     if (latitude == null || longitude == null) return;
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
-    const cur = markerRef.current.getLngLat();
-    if (Math.abs(cur.lat - latitude) < 1e-6 && Math.abs(cur.lng - longitude) < 1e-6) return;
-    markerRef.current.setLngLat([longitude, latitude]);
-    mapRef.current.flyTo({ center: [longitude, latitude], zoom: Math.max(mapRef.current.getZoom(), 14) });
+    const cur = markerRef.current?.getLngLat();
+    if (cur && Math.abs(cur.lat - latitude) < 1e-6 && Math.abs(cur.lng - longitude) < 1e-6) return;
+    attachRef.current({ lng: longitude, lat: latitude });
+    mapRef.current.flyTo({ center: [longitude, latitude], zoom: Math.max(mapRef.current.getZoom(), 15) });
   }, [latitude, longitude]);
+
+  useEffect(() => {
+    if (!markerRef.current || !markerLabel) return;
+    markerRef.current.setPopup(
+      new mapboxgl.Popup({ offset: 16, closeButton: false }).setText(markerLabel),
+    );
+  }, [markerLabel]);
 
   useEffect(() => {
     if (!hasToken) return;
@@ -179,8 +210,8 @@ export function MapboxLocationPicker({
       longitude: Number(pickLng.toFixed(6)),
       ...(fillAddress ? { address: s.place_name } : {}),
     });
-    markerRef.current?.setLngLat([pickLng, pickLat]);
-    mapRef.current?.flyTo({ center: [pickLng, pickLat], zoom: 15 });
+    attachRef.current?.({ lng: pickLng, lat: pickLat });
+    mapRef.current?.flyTo({ center: [pickLng, pickLat], zoom: 16 });
   }
 
   if (!hasToken || mapFailed) {
@@ -274,11 +305,12 @@ export function MapboxLocationPicker({
       <div ref={mapContainer} className="h-56 w-full overflow-hidden rounded-lg border sm:h-64" />
 
       <p className="text-xs text-muted-foreground">
-        Search a place, or drag the pin / click the map. Saved as{" "}
+        Search a place, or click the map and drag the pin. That exact point is saved as the dustbin and QR location
+        {markerLabel ? ` (${markerLabel})` : ""}:{" "}
         <span className="font-mono">
           {latitude != null && longitude != null
-            ? `${Number(latitude).toFixed(5)}, ${Number(longitude).toFixed(5)}`
-            : "not set yet"}
+            ? `${Number(latitude).toFixed(6)}, ${Number(longitude).toFixed(6)}`
+            : "not pinned yet"}
         </span>
       </p>
     </div>

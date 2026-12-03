@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Trash2, AlertTriangle, Pencil } from "lucide-react";
+import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader, LoadingRows, EmptyState } from "@/components/common/PageHeader";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
@@ -36,6 +37,16 @@ export const Route = createFileRoute("/_authenticated/diesel")({
   component: DieselPage,
 });
 
+const MANUAL_AMOUNT = "\u0000";
+
+function roundMoney(value: number) {
+  return Math.round(value * 100) / 100;
+}
+
+function moneyString(value: number) {
+  return String(roundMoney(value));
+}
+
 function DieselPage() {
   const { isManager, isAdmin, user } = useAuth();
   const [open, setOpen] = useState(false);
@@ -44,16 +55,20 @@ function DieselPage() {
   const [from, setFrom] = useState(daysAgoISO(30));
   const [to, setTo] = useState(todayISO());
   const [vehicleFilter, setVehicleFilter] = useState("all");
-  const [form, setForm] = useState<Record<string, string>>({
+  const blankForm = {
     log_date: todayISO(),
     vehicle_id: "",
     opening_odometer: "",
     closing_odometer: "",
     litres: "",
     rate_per_litre: "",
+    total_amount: "",
     fuel_station: "",
     bill_number: "",
-  });
+  };
+  const [form, setForm] = useState<Record<string, string>>(blankForm);
+  /** Last auto-filled amount. MANUAL_AMOUNT means the user typed their own total. */
+  const autoAmountRef = useRef("");
 
   const vehicles = useQuery({
     queryKey: qk.vehicles,
@@ -83,9 +98,41 @@ function DieselPage() {
 
   const litres = Number(form["litres"] || 0);
   const rate = Number(form["rate_per_litre"] || 0);
-  const amount = litres * rate;
+  const hasFuelInputs = form["litres"].trim() !== "" && form["rate_per_litre"].trim() !== "";
+  const calculatedAmount = hasFuelInputs ? roundMoney(litres * rate) : null;
   const distance = Number(form["closing_odometer"] || 0) - Number(form["opening_odometer"] || 0);
   const kmpl = litres > 0 && distance > 0 ? distance / litres : null;
+
+  const updateFuel = (key: "litres" | "rate_per_litre", value: string) => {
+    setForm((f) => {
+      const next = { ...f, [key]: value };
+      const nextLitres = Number(next.litres || 0);
+      const nextRate = Number(next.rate_per_litre || 0);
+      const bothFilled = next.litres.trim() !== "" && next.rate_per_litre.trim() !== "";
+      const calc = bothFilled ? moneyString(nextLitres * nextRate) : "";
+      if (autoAmountRef.current !== MANUAL_AMOUNT) {
+        next.total_amount = calc;
+        autoAmountRef.current = calc;
+      }
+      return next;
+    });
+  };
+
+  const updateTotal = (value: string) => {
+    setForm((f) => {
+      const bothFilled = f.litres.trim() !== "" && f.rate_per_litre.trim() !== "";
+      const calc = bothFilled ? roundMoney(Number(f.litres || 0) * Number(f.rate_per_litre || 0)) : null;
+      if (value.trim() === "") {
+        const restored = calc == null ? "" : moneyString(calc);
+        autoAmountRef.current = restored;
+        return { ...f, total_amount: restored };
+      }
+      const typed = Number(value);
+      const matchesCalc = calc != null && Number.isFinite(typed) && Math.abs(typed - calc) < 0.01;
+      autoAmountRef.current = matchesCalc ? moneyString(calc ?? 0) : MANUAL_AMOUNT;
+      return { ...f, total_amount: value };
+    });
+  };
 
   const totals = useMemo(() => {
     const rows = logs.data ?? [];
@@ -102,7 +149,11 @@ function DieselPage() {
       <Input
         id={key}
         value={form[key] ?? ""}
-        onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
+        onChange={(e) => {
+          if (key === "litres" || key === "rate_per_litre") updateFuel(key, e.target.value);
+          else if (key === "total_amount") updateTotal(e.target.value);
+          else setForm((f) => ({ ...f, [key]: e.target.value }));
+        }}
         {...props}
       />
     </div>
@@ -112,7 +163,7 @@ function DieselPage() {
     <div>
       <PageHeader
         title="Diesel Log"
-        description="Fuel entries. Amount and km/litre are calculated automatically; poor efficiency is flagged."
+        description="Fuel entries. Total amount can be typed or filled from litres × rate. Poor efficiency is flagged."
         actions={
           <>
             <Button
@@ -141,16 +192,8 @@ function DieselPage() {
                 size="sm"
                 onClick={() => {
                   setEditing(null);
-                  setForm({
-                    log_date: todayISO(),
-                    vehicle_id: "",
-                    opening_odometer: "",
-                    closing_odometer: "",
-                    litres: "",
-                    rate_per_litre: "",
-                    fuel_station: "",
-                    bill_number: "",
-                  });
+                  autoAmountRef.current = "";
+                  setForm({ ...blankForm, log_date: todayISO() });
                   setOpen(true);
                 }}
               >
@@ -245,6 +288,15 @@ function DieselPage() {
                             aria-label="Edit entry"
                             onClick={() => {
                               setEditing(r);
+                              const savedLitres = Number(r.litres ?? 0);
+                              const savedRate = Number(r.rate_per_litre ?? 0);
+                              const calc = roundMoney(savedLitres * savedRate);
+                              const saved =
+                                r.total_amount == null || r.total_amount === ""
+                                  ? null
+                                  : roundMoney(Number(r.total_amount));
+                              const followsCalc = saved == null || Math.abs(saved - calc) < 0.01;
+                              autoAmountRef.current = followsCalc ? moneyString(calc) : MANUAL_AMOUNT;
                               setForm({
                                 log_date: r.log_date ?? todayISO(),
                                 vehicle_id: r.vehicle_id ?? "",
@@ -252,6 +304,7 @@ function DieselPage() {
                                 closing_odometer: r.closing_odometer == null ? "" : String(r.closing_odometer),
                                 litres: r.litres == null ? "" : String(r.litres),
                                 rate_per_litre: r.rate_per_litre == null ? "" : String(r.rate_per_litre),
+                                total_amount: saved == null ? "" : moneyString(saved),
                                 fuel_station: r.fuel_station ?? "",
                                 bill_number: r.bill_number ?? "",
                               });
@@ -281,13 +334,19 @@ function DieselPage() {
           <DialogHeader>
             <DialogTitle>{editing ? "Edit diesel entry" : "Add diesel entry"}</DialogTitle>
             <DialogDescription>
-              Amount = litres × rate. Efficiency below 2.5 km/L is flagged for review.
+              Total amount fills from litres × rate, and you can type a different bill amount. Efficiency below 2.5 km/L is flagged for review.
             </DialogDescription>
           </DialogHeader>
           <form
             className="grid gap-4 sm:grid-cols-2"
             onSubmit={(e) => {
               e.preventDefault();
+              const typedAmount = form["total_amount"].trim();
+              const totalAmount = typedAmount === "" ? calculatedAmount : Number(typedAmount);
+              if (totalAmount == null || !Number.isFinite(totalAmount) || totalAmount < 0) {
+                toast.error("Enter a valid total amount.");
+                return;
+              }
               save.mutate(
                 {
                   id: editing?.id,
@@ -298,7 +357,7 @@ function DieselPage() {
                     closing_odometer: form["closing_odometer"] ? Number(form["closing_odometer"]) : null,
                     litres,
                     rate_per_litre: rate,
-                    total_amount: amount,
+                    total_amount: roundMoney(totalAmount),
                     km_per_litre: kmpl,
                     is_abnormal: kmpl != null && kmpl < 2.5,
                     fuel_station: form["fuel_station"] || null,
@@ -310,7 +369,8 @@ function DieselPage() {
                   onSuccess: () => {
                     setOpen(false);
                     setEditing(null);
-                    setForm((f) => ({ ...f, litres: "", rate_per_litre: "", bill_number: "" }));
+                    autoAmountRef.current = "";
+                    setForm((f) => ({ ...f, litres: "", rate_per_litre: "", total_amount: "", bill_number: "" }));
                   },
                 },
               );
@@ -336,10 +396,18 @@ function DieselPage() {
             {field("closing_odometer", "Closing odometer", { type: "number", min: 0 })}
             {field("litres", "Litres filled", { type: "number", step: "0.01", required: true, min: 0 })}
             {field("rate_per_litre", "Rate per litre", { type: "number", step: "0.01", required: true, min: 0 })}
+            <div className="space-y-1.5 sm:col-span-2">
+              {field("total_amount", "Total amount", { type: "number", step: "0.01", min: 0, required: true })}
+              <p className="text-xs text-muted-foreground">
+                {calculatedAmount == null
+                  ? "Enter litres and rate to suggest an amount, or type the bill total yourself."
+                  : `Litres × rate = ${currency(calculatedAmount)}. Edit the amount if the bill is different.`}
+              </p>
+            </div>
             {field("fuel_station", "Fuel station")}
             {field("bill_number", "Bill number")}
             <div className="rounded-md border bg-muted/40 p-3 text-sm sm:col-span-2">
-              Total amount <span className="font-semibold">{currency(amount)}</span> · Efficiency{" "}
+              Efficiency{" "}
               <span className={kmpl != null && kmpl < 2.5 ? "font-semibold text-destructive" : "font-semibold"}>
                 {kmpl ? `${kmpl.toFixed(2)} km/L` : "—"}
               </span>

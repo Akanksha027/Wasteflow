@@ -5,6 +5,7 @@ import { Camera, CameraOff, Search, MapPin, CheckCircle2, Loader2, RotateCcw } f
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/common/PageHeader";
+import { DustbinPinMap } from "@/components/common/DustbinPinMap";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -385,6 +386,28 @@ function ScannerPage() {
               ) : null}
               <span className="ml-auto text-xs text-muted-foreground">{formatDateTime(geo?.capturedAt)}</span>
             </div>
+
+            <DustbinPinMap
+              pins={[
+                {
+                  id: bwg.id,
+                  name: bwg.name,
+                  qrCode: bwg.qr_code,
+                  latitude: bwg.latitude,
+                  longitude: bwg.longitude,
+                  detail: [bwg.bwg_code, bwg.address].filter(Boolean).join(" · "),
+                  kind: "dustbin",
+                },
+                {
+                  id: `${bwg.id}-you`,
+                  name: "Your GPS",
+                  latitude: geo?.latitude ?? null,
+                  longitude: geo?.longitude ?? null,
+                  kind: "device",
+                },
+              ]}
+              emptyHint="This QR has no pinned dustbin location yet. Edit the dustbin and drop the pin on the map."
+            />
 
             {duplicate ? (
               <div className="space-y-3 rounded-md border border-destructive/40 bg-destructive/5 p-3">

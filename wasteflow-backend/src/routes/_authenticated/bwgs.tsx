@@ -14,6 +14,7 @@ import {
   type BwgQrLabel,
 } from "@/components/common/PrintableBwgQr";
 import { MapboxLocationPicker } from "@/components/common/MapboxLocationPicker";
+import { DustbinPinMap } from "@/components/common/DustbinPinMap";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -185,10 +186,17 @@ function BwgPage() {
 
     const latRaw = form["latitude"].trim();
     const lngRaw = form["longitude"].trim();
-    const latitude = latRaw ? Number(latRaw) : null;
-    const longitude = lngRaw ? Number(lngRaw) : null;
-    if ((latRaw && !Number.isFinite(latitude)) || (lngRaw && !Number.isFinite(longitude))) {
-      const msg = "Location is invalid. Search the map again or drag the pin.";
+    const latitude = latRaw ? Number(latRaw) : NaN;
+    const longitude = lngRaw ? Number(lngRaw) : NaN;
+    if (
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      const msg = "Pin the dustbin on the map so this QR is saved at its exact location.";
       setFormError(msg);
       toast.error(msg);
       return;
@@ -324,6 +332,8 @@ function BwgPage() {
                     ward: b.ward,
                     route: b.routes?.route_code,
                     expected_kg: b.daily_expected_kg,
+                    latitude: b.latitude,
+                    longitude: b.longitude,
                     status: b.status,
                   })),
                 )
@@ -341,6 +351,23 @@ function BwgPage() {
           </>
         }
       />
+
+      <Card className="mb-4">
+        <CardContent className="p-3">
+          <p className="mb-2 text-sm font-medium">Dustbin and QR pins</p>
+          <DustbinPinMap
+            pins={filtered.map((b: any) => ({
+              id: b.id,
+              name: b.name,
+              qrCode: b.qr_code,
+              latitude: b.latitude,
+              longitude: b.longitude,
+              detail: [b.bwg_code, b.routes?.route_code, b.address].filter(Boolean).join(" · "),
+            }))}
+            emptyHint="None of the dustbins in this list have a map pin yet. Edit one and drop the pin on its exact spot."
+          />
+        </CardContent>
+      </Card>
 
       <Card>
         <CardContent className="space-y-3 p-3">
@@ -381,6 +408,7 @@ function BwgPage() {
                     <TableHead>Category</TableHead>
                     <TableHead>Ward</TableHead>
                     <TableHead>Route</TableHead>
+                    <TableHead>Location</TableHead>
                     <TableHead className="text-right">Expected</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
@@ -399,6 +427,11 @@ function BwgPage() {
                       <TableCell>{b.category}</TableCell>
                       <TableCell>{b.ward}</TableCell>
                       <TableCell>{b.routes?.route_code ?? "—"}</TableCell>
+                      <TableCell className="font-mono text-xs">
+                        {b.latitude != null && b.longitude != null
+                          ? `${Number(b.latitude).toFixed(5)}, ${Number(b.longitude).toFixed(5)}`
+                          : "Not pinned"}
+                      </TableCell>
                       <TableCell className="text-right tabular-nums">{kg(b.daily_expected_kg)}</TableCell>
                       <TableCell>
                         <StatusBadge status={b.status} />
@@ -498,6 +531,7 @@ function BwgPage() {
               <MapboxLocationPicker
                 latitude={form["latitude"] ? Number(form["latitude"]) : null}
                 longitude={form["longitude"] ? Number(form["longitude"]) : null}
+                markerLabel={form["qr_code"] ? `QR ${form["qr_code"]}` : "Dustbin"}
                 fillAddress
                 onChange={({ latitude, longitude, address }) =>
                   setForm((f) => ({

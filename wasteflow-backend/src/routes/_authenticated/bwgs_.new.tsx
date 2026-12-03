@@ -164,10 +164,17 @@ function NewBwgPage() {
 
     const latRaw = form["latitude"].trim();
     const lngRaw = form["longitude"].trim();
-    const latitude = latRaw ? Number(latRaw) : null;
-    const longitude = lngRaw ? Number(lngRaw) : null;
-    if ((latRaw && !Number.isFinite(latitude)) || (lngRaw && !Number.isFinite(longitude))) {
-      const msg = "Location is invalid. Search the map again or drag the pin.";
+    const latitude = latRaw ? Number(latRaw) : NaN;
+    const longitude = lngRaw ? Number(lngRaw) : NaN;
+    if (
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      const msg = "Pin the dustbin on the map so this QR is saved at its exact location.";
       setFormError(msg);
       toast.error(msg);
       return;
@@ -393,6 +400,7 @@ function NewBwgPage() {
           <MapboxLocationPicker
             latitude={form["latitude"] ? Number(form["latitude"]) : null}
             longitude={form["longitude"] ? Number(form["longitude"]) : null}
+            markerLabel={form["qr_code"] ? `QR ${form["qr_code"]}` : "Dustbin"}
             fillAddress
             onChange={({ latitude, longitude, address }) =>
               setForm((f) => ({
