@@ -7,6 +7,9 @@ is `src/routes/__root.tsx`.
 
 ## Conventions
 
+
+
+
 | File | URL |
 | --- | --- |
 | `index.tsx` | `/` |
