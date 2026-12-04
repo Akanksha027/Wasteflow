@@ -125,7 +125,7 @@ export default function HomeScreen() {
 
     setSyncingRouteId(pendingRoute.route.id);
     try {
-      const loc = await getCurrentLocation({ timeoutMs: 2000 });
+      const loc = await getCurrentLocation({ timeoutMs: 5000 });
       const trip = await startTrip({
         route_id: pendingRoute.route.id,
         vehicle_id: pendingRoute.trip?.vehicle_id ?? employee.assigned_vehicle_id ?? vehicle?.id ?? null,

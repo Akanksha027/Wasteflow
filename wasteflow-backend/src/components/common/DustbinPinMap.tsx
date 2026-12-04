@@ -45,6 +45,9 @@ function escapeHtml(value: string) {
   });
 }
 
+/** The dot marks the exact coordinate; the label and stem sit above it. */
+const DOT_SIZE_PX = 10;
+
 function markerElement(pin: DustbinPin & { latitude: number; longitude: number }) {
   const el = document.createElement("button");
   el.type = "button";
@@ -72,7 +75,7 @@ function markerElement(pin: DustbinPin & { latitude: number; longitude: number }
   const stem = document.createElement("span");
   stem.style.cssText = `width:2px;height:8px;background:${isDevice ? "#2563eb" : "#ea580c"};`;
   const dot = document.createElement("span");
-  dot.style.cssText = `width:10px;height:10px;border-radius:999px;background:${isDevice ? "#2563eb" : "#ea580c"};border:2px solid #fff;box-shadow:0 1px 2px rgba(0,0,0,.3);`;
+  dot.style.cssText = `box-sizing:border-box;width:${DOT_SIZE_PX}px;height:${DOT_SIZE_PX}px;border-radius:999px;background:${isDevice ? "#2563eb" : "#ea580c"};border:2px solid #fff;box-shadow:0 1px 2px rgba(0,0,0,.3);`;
 
   el.append(label, stem, dot);
   return el;
@@ -165,7 +168,7 @@ export function DustbinPinMap({ pins, className, emptyHint }: Props) {
           <div style="font-family:ui-monospace,monospace;font-size:11px;margin-top:4px">${pin.latitude.toFixed(6)}, ${pin.longitude.toFixed(6)}</div>
         </div>`,
       );
-      const marker = new mapboxgl.Marker({ element: markerElement(pin), anchor: "bottom" })
+      const marker = new mapboxgl.Marker({ element: markerElement(pin), anchor: "bottom", offset: [0, DOT_SIZE_PX / 2] })
         .setLngLat([pin.longitude, pin.latitude])
         .setPopup(popup)
         .addTo(map);

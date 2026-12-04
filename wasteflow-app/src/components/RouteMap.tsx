@@ -33,6 +33,9 @@ function kmBetween(a: LatLng, b: LatLng) {
   return Math.sqrt(dLat * dLat + dLng * dLng) * 111;
 }
 
+/** Stop refining the route's start point once a GPS reading is this precise (metres). */
+const ORIGIN_LOCK_M = 50;
+
 const BANGALORE: Region = {
   latitude: 12.9716,
   longitude: 77.5946,
@@ -54,6 +57,7 @@ export default function RouteMap({
   const mapRef = useRef<MapView>(null);
   const [origin, setOrigin] = useState<LatLng | null>(null);
   const originLocked = useRef(false);
+  const originAccuracy = useRef(Number.POSITIVE_INFINITY);
   const [roadPath, setRoadPath] = useState<LatLng[]>([]);
 
   const mapped = useMemo(
@@ -91,22 +95,24 @@ export default function RouteMap({
   const originNearRoute =
     origin && clusterCenter ? kmBetween(origin, clusterCenter) < 8 : false;
 
+  // The route line starts from the driver's position. The first GPS reading is often a coarse
+  // network estimate, so keep improving the start point until one is within ORIGIN_LOCK_M.
   useEffect(() => {
     if (originLocked.current) return;
-    const loc = userLocation
-      ? { latitude: userLocation.latitude, longitude: userLocation.longitude }
-      : null;
-    if (loc) {
-      originLocked.current = true;
-      setOrigin(loc);
+    const consider = (loc: LocationCoords | null) => {
+      if (!loc || originLocked.current) return;
+      const accuracy = loc.accuracy ?? Number.POSITIVE_INFINITY;
+      if (accuracy >= originAccuracy.current) return;
+      originAccuracy.current = accuracy;
+      setOrigin({ latitude: loc.latitude, longitude: loc.longitude });
+      if (accuracy <= ORIGIN_LOCK_M) originLocked.current = true;
+    };
+    if (userLocation) {
+      consider(userLocation);
       return;
     }
-    void getCurrentLocation({ timeoutMs: 2000 }).then((got) => {
-      if (originLocked.current || !got) return;
-      originLocked.current = true;
-      setOrigin({ latitude: got.latitude, longitude: got.longitude });
-    });
-  }, [userLocation?.latitude, userLocation?.longitude]);
+    void getCurrentLocation({ timeoutMs: 5000 }).then(consider);
+  }, [userLocation?.latitude, userLocation?.longitude, userLocation?.accuracy]);
 
   useEffect(() => {
     let cancelled = false;

@@ -96,7 +96,7 @@ export default function TripCompleteScreen() {
 
     setSubmitting(true);
     try {
-      const loc = await getCurrentLocation({ timeoutMs: 2000 });
+      const loc = await getCurrentLocation({ timeoutMs: 5000 });
       const success = await completeTrip({
         tripId: trip.id,
         end_km: endKm,
