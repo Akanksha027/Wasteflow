@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Pencil, Trash2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { tripHasFilter } from "@/lib/trips";
 import { PageHeader, LoadingRows, EmptyState } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
@@ -97,7 +98,10 @@ function EmployeesPage() {
           .gte("event_date", daysAgoISO(30))
           .order("event_date", { ascending: false })
           .limit(20),
-        supabase.from("collection_trips").select("id, trip_date, status, total_collected_kg").eq("driver_id", detail.id),
+        supabase
+          .from("collection_trips")
+          .select("id, trip_date, status, total_collected_kg")
+          .or(tripHasFilter("driver", detail.id)),
       ]);
       return { events: events.data ?? [], trips: trips.data ?? [] };
     },

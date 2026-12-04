@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, CameraOff, Search, MapPin, CheckCircle2, Loader2, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { tripHasFilter } from "@/lib/trips";
 import { PageHeader } from "@/components/common/PageHeader";
 import { DustbinPinMap } from "@/components/common/DustbinPinMap";
 import { StatusBadge } from "@/components/common/StatusBadge";
@@ -199,15 +200,17 @@ function ScannerPage() {
         .maybeSingle();
       operatorId = emp?.id ?? null;
       if (operatorId) {
-        const { data: trip } = await supabase
-          .from("collection_trips")
-          .select("id, vehicle_id")
-          .eq("trip_date", todayISO())
-          .eq("driver_id", operatorId)
-          .in("status", ["in_progress", "not_started"])
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
+        const findTrip = (byAnyDriver: boolean) => {
+          const q = supabase.from("collection_trips").select("id, vehicle_id").eq("trip_date", todayISO());
+          return (byAnyDriver ? q.or(tripHasFilter("driver", operatorId!)) : q.eq("driver_id", operatorId!))
+            .in("status", ["in_progress", "not_started"])
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+        };
+        let { data: trip, error: tripErr } = await findTrip(true);
+        // Before the driver_ids migration is applied, fall back to the single driver column.
+        if (tripErr) ({ data: trip } = await findTrip(false));
         tripId = trip?.id ?? null;
         vehicleId = trip?.vehicle_id ?? emp?.assigned_vehicle_id ?? null;
       }

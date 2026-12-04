@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Pencil, Trash2, Truck } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { tripHasFilter } from "@/lib/trips";
 import { PageHeader, LoadingRows, EmptyState } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
@@ -87,7 +88,7 @@ function VehiclesPage() {
         await supabase
           .from("collection_trips")
           .select("id, trip_date, status, start_km, end_km, total_collected_kg, routes(route_code)")
-          .eq("vehicle_id", detail.id)
+          .or(tripHasFilter("vehicle", detail.id))
           .gte("trip_date", daysAgoISO(30))
           .order("trip_date", { ascending: false })
       ).data ?? [],

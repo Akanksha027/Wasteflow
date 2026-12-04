@@ -304,6 +304,7 @@ export type Database = {
           created_at: string
           created_by: string | null
           driver_id: string | null
+          driver_ids: string[]
           dry_collected_kg: number
           end_km: number | null
           end_lat: number | null
@@ -312,6 +313,7 @@ export type Database = {
           id: string
           notes: string | null
           route_id: string | null
+          route_ids: string[]
           start_km: number | null
           start_lat: number | null
           start_lng: number | null
@@ -322,12 +324,14 @@ export type Database = {
           updated_at: string
           updated_by: string | null
           vehicle_id: string | null
+          vehicle_ids: string[]
           wet_collected_kg: number
         }
         Insert: {
           created_at?: string
           created_by?: string | null
           driver_id?: string | null
+          driver_ids?: string[]
           dry_collected_kg?: number
           end_km?: number | null
           end_lat?: number | null
@@ -336,6 +340,7 @@ export type Database = {
           id?: string
           notes?: string | null
           route_id?: string | null
+          route_ids?: string[]
           start_km?: number | null
           start_lat?: number | null
           start_lng?: number | null
@@ -346,12 +351,14 @@ export type Database = {
           updated_at?: string
           updated_by?: string | null
           vehicle_id?: string | null
+          vehicle_ids?: string[]
           wet_collected_kg?: number
         }
         Update: {
           created_at?: string
           created_by?: string | null
           driver_id?: string | null
+          driver_ids?: string[]
           dry_collected_kg?: number
           end_km?: number | null
           end_lat?: number | null
@@ -360,6 +367,7 @@ export type Database = {
           id?: string
           notes?: string | null
           route_id?: string | null
+          route_ids?: string[]
           start_km?: number | null
           start_lat?: number | null
           start_lng?: number | null
@@ -370,6 +378,7 @@ export type Database = {
           updated_at?: string
           updated_by?: string | null
           vehicle_id?: string | null
+          vehicle_ids?: string[]
           wet_collected_kg?: number
         }
         Relationships: [

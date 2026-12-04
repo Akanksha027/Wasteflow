@@ -37,6 +37,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { kg, tonnes, pct, todayISO, daysAgoISO, formatDateTime, coords, currency } from "@/lib/format";
 import { generateDailyBoard } from "@/lib/ops";
 import { qk } from "@/lib/api";
+import { tripRouteIds, tripVehicleIds } from "@/lib/trips";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   head: () => ({
@@ -85,8 +86,8 @@ function DashboardPage() {
       const statusQuery = supabase.from("daily_bwg_status").select("*").eq("status_date", todayISO());
       if (routeId !== "all") statusQuery.eq("route_id", routeId);
 
+      // Route filter for trips is applied below, so multi-route trips match on any of their routes.
       const tripQuery = supabase.from("collection_trips").select("*").gte("trip_date", from).lte("trip_date", to);
-      if (routeId !== "all") tripQuery.eq("route_id", routeId);
 
       const [events, statuses, trips, items, diesel, vehicles] = await Promise.all([
         eventQuery,
@@ -94,7 +95,7 @@ function DashboardPage() {
         tripQuery,
         supabase
           .from("collection_items")
-          .select("quantity_kg, waste_types(code, name, color), collection_events!inner(event_date, route_id)")
+          .select("quantity_kg, waste_types(code, name, color), collection_events!inner(event_date, route_id, trip_id)")
           .gte("collection_events.event_date", from)
           .lte("collection_events.event_date", to),
         supabase.from("diesel_logs").select("*").gte("log_date", from).lte("log_date", to),
@@ -104,11 +105,13 @@ function DashboardPage() {
       for (const r of [events, statuses, trips, items, diesel, vehicles]) {
         if (r.error) throw r.error;
       }
+      const allItems = (items.data ?? []) as any[];
       return {
         events: events.data ?? [],
         statuses: statuses.data ?? [],
-        trips: trips.data ?? [],
-        items: (items.data ?? []) as any[],
+        trips: (trips.data ?? []).filter((t) => routeId === "all" || tripRouteIds(t).includes(routeId)),
+        items:
+          routeId === "all" ? allItems : allItems.filter((it) => it.collection_events?.route_id === routeId),
         diesel: diesel.data ?? [],
         vehicles: vehicles.data ?? [],
       };
@@ -121,40 +124,77 @@ function DashboardPage() {
     const scheduled = d.statuses.length;
     const collected = d.statuses.filter((s) => s.status === "collected" || s.status === "partially_collected").length;
     const missed = d.statuses.filter((s) => s.status === "missed").length;
-    const totalKg = d.events.reduce((a, e) => a + Number(e.total_kg ?? 0), 0);
+    // Waste totals: a trip's own figure is the source of truth, so trips completed with wet/dry
+    // typed in Trips History count even without QR scans. Scans linked to a counted trip are
+    // already inside that trip's figure; scans with no (counted) trip are added on their own.
+    const liveTrips = d.trips.filter((t) => t.status !== "cancelled");
+    const liveTripIds = new Set(liveTrips.map((t) => t.id));
+    const scannedKgByTrip = new Map<string, number>();
+    for (const e of d.events) {
+      if (e.trip_id) scannedKgByTrip.set(e.trip_id, (scannedKgByTrip.get(e.trip_id) ?? 0) + Number(e.total_kg ?? 0));
+    }
+    const typedKg = (t: any) => Number(t.wet_collected_kg ?? 0) + Number(t.dry_collected_kg ?? 0);
+    const tripKg = (t: any) =>
+      typedKg(t) > 0 ? typedKg(t) : Math.max(Number(t.total_collected_kg ?? 0), scannedKgByTrip.get(t.id) ?? 0);
+    const looseEvents = d.events.filter((e) => !e.trip_id || !liveTripIds.has(e.trip_id));
+
+    const totalKg =
+      liveTrips.reduce((a, t) => a + tripKg(t), 0) + looseEvents.reduce((a, e) => a + Number(e.total_kg ?? 0), 0);
+
     const byType = new Map<string, { name: string; value: number; color: string }>();
+    const addType = (code: string, name: string, color: string, value: number) => {
+      if (!(value > 0)) return;
+      const prev = byType.get(code) ?? { name, value: 0, color };
+      prev.value += value;
+      byType.set(code, prev);
+    };
+    // Trips with typed wet/dry replace their scanned item breakdown.
+    const typedTripIds = new Set(liveTrips.filter((t) => typedKg(t) > 0).map((t) => t.id));
     for (const it of d.items) {
       const wt = it.waste_types;
       if (!wt) continue;
-      const prev = byType.get(wt.code) ?? { name: wt.name, value: 0, color: wt.color ?? "#16a34a" };
-      prev.value += Number(it.quantity_kg ?? 0);
-      byType.set(wt.code, prev);
+      if (it.collection_events?.trip_id && typedTripIds.has(it.collection_events.trip_id)) continue;
+      addType(wt.code, wt.name, wt.color ?? "#16a34a", Number(it.quantity_kg ?? 0));
     }
+    for (const t of liveTrips) {
+      if (!typedTripIds.has(t.id)) continue;
+      addType("WET", "Wet / Biodegradable", "#16a34a", Number(t.wet_collected_kg ?? 0));
+      addType("DRY", "Dry / Recyclable", "#f59e0b", Number(t.dry_collected_kg ?? 0));
+    }
+
     const activeVehicles = d.vehicles.filter((v) => v.status === "active").length;
     const inProgress = d.trips.filter((t) => t.status === "in_progress").length;
+    const completedTrips = d.trips.filter((t) => t.status === "completed").length;
     const litres = d.diesel.reduce((a, l) => a + Number(l.litres ?? 0), 0);
     const fuelCost = d.diesel.reduce((a, l) => a + Number(l.total_amount ?? 0), 0);
 
     const trendMap = new Map<string, number>();
-    for (const e of d.events) {
-      trendMap.set(e.event_date, (trendMap.get(e.event_date) ?? 0) + Number(e.total_kg ?? 0));
-    }
+    const addTrend = (date: string, value: number) => trendMap.set(date, (trendMap.get(date) ?? 0) + value);
+    for (const t of liveTrips) addTrend(t.trip_date, tripKg(t));
+    for (const e of looseEvents) addTrend(e.event_date, Number(e.total_kg ?? 0));
     const trend = [...trendMap.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([date, value]) => ({ date: date.slice(5), kg: Math.round(value) }));
 
     const routePerf = (routes.data ?? []).map((r) => {
-      const evs = d.events.filter((e) => e.route_id === r.id);
+      // A trip covering several routes has its kg split evenly across them.
+      const fromTrips = liveTrips.reduce((a, t) => {
+        const ids = tripRouteIds(t);
+        return ids.includes(r.id) ? a + tripKg(t) / ids.length : a;
+      }, 0);
+      const fromLoose = looseEvents
+        .filter((e) => e.route_id === r.id)
+        .reduce((a, e) => a + Number(e.total_kg ?? 0), 0);
       return {
         route: r.route_code,
-        kg: Math.round(evs.reduce((a, e) => a + Number(e.total_kg ?? 0), 0)),
-        stops: evs.length,
+        kg: Math.round(fromTrips + fromLoose),
+        stops: d.events.filter((e) => e.route_id === r.id).length,
       };
     });
 
     const vehicleUtil = d.vehicles.map((v) => ({
       vehicle: v.vehicle_number.slice(-4),
-      trips: d.trips.filter((t) => t.vehicle_id === v.id).length,
+      trips: d.trips.filter((t) => tripVehicleIds(t).includes(v.id)).length,
     }));
 
     return {
@@ -166,6 +206,8 @@ function DashboardPage() {
       composition: [...byType.values()],
       activeVehicles,
       inProgress,
+      completedTrips,
+      totalTrips: d.trips.length,
       litres,
       fuelCost,
       trend,
@@ -229,7 +271,12 @@ function DashboardPage() {
               tone="accent"
             />
             <KpiCard label="Active vehicles" value={kpis.activeVehicles} icon={Truck} />
-            <KpiCard label="Trips in progress" value={kpis.inProgress} icon={Gauge} />
+            <KpiCard
+              label="Trips completed"
+              value={kpis.completedTrips}
+              sub={`${kpis.inProgress} in progress · ${kpis.totalTrips} in range`}
+              icon={Gauge}
+            />
             <KpiCard
               label="Diesel consumed"
               value={`${kpis.litres.toFixed(1)} L`}

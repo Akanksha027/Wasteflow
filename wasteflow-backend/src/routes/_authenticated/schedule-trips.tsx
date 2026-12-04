@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarPlus, Loader2, Play, Square, History } from "lucide-react";
+import { CalendarPlus, Loader2, Play, Square, History, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader, LoadingRows, EmptyState } from "@/components/common/PageHeader";
@@ -26,7 +26,9 @@ import {
 } from "@/lib/ops";
 import { todayISO, formatDate, kg } from "@/lib/format";
 import { useAuth } from "@/hooks/useAuth";
-import { qk } from "@/lib/api";
+import { qk, useDeleteRow } from "@/lib/api";
+import { ConfirmDialog } from "@/components/common/ConfirmDialog";
+import { tripDriverIds, tripRouteIds, tripVehicleIds } from "@/lib/trips";
 
 export const Route = createFileRoute("/_authenticated/schedule-trips")({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -79,6 +81,8 @@ function ScheduleTripsPage() {
   const [saving, setSaving] = useState(false);
   const [busyTrip, setBusyTrip] = useState<string | null>(null);
   const [odo, setOdo] = useState("");
+  const [deleting, setDeleting] = useState<any>(null);
+  const remove = useDeleteRow("collection_trips", [["trips"], qk.trips, ["dashboard"]]);
 
   const routes = useQuery({
     queryKey: qk.routes,
@@ -511,6 +515,11 @@ function ScheduleTripsPage() {
           ) : (
             upcoming.data!.map((trip: any) => {
               const isToday = trip.trip_date === today;
+              const routeCodes = tripRouteIds(trip)
+                .map((id) => (routes.data ?? []).find((r: any) => r.id === id)?.route_code)
+                .filter(Boolean);
+              const vehicleCount = tripVehicleIds(trip).length;
+              const driverCount = tripDriverIds(trip).length;
               return (
                 <div
                   key={trip.id}
@@ -520,14 +529,17 @@ function ScheduleTripsPage() {
                 >
                   <div className="min-w-0 flex-1">
                     <p className="font-medium">
-                      {trip.routes?.route_code} · {trip.routes?.name}
+                      {routeCodes.length > 1
+                        ? routeCodes.join(", ")
+                        : `${trip.routes?.route_code ?? "No route"}${trip.routes?.name ? ` · ${trip.routes.name}` : ""}`}
                       {isToday ? (
                         <span className="ml-2 rounded-full bg-primary/15 px-2 py-0.5 text-xs text-primary">Today</span>
                       ) : null}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {formatDate(trip.trip_date)} · {trip.vehicles?.vehicle_number ?? "No vehicle"} ·{" "}
-                      {trip.employees?.full_name ?? "No driver"} · {kg(trip.total_collected_kg)}
+                      {formatDate(trip.trip_date)} · {trip.vehicles?.vehicle_number ?? "No vehicle"}
+                      {vehicleCount > 1 ? ` +${vehicleCount - 1}` : ""} · {trip.employees?.full_name ?? "No driver"}
+                      {driverCount > 1 ? ` +${driverCount - 1}` : ""} · {kg(trip.total_collected_kg)}
                     </p>
                     {trip.notes ? <p className="mt-1 text-xs text-muted-foreground">{trip.notes}</p> : null}
                   </div>
@@ -563,6 +575,16 @@ function ScheduleTripsPage() {
                           End
                         </Button>
                       ) : null}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label="Delete trip"
+                        className="text-destructive hover:text-destructive"
+                        disabled={busyTrip === trip.id || remove.isPending}
+                        onClick={() => setDeleting(trip)}
+                      >
+                        <Trash2 className="size-4" />
+                      </Button>
                     </div>
                   ) : null}
                 </div>
@@ -571,6 +593,18 @@ function ScheduleTripsPage() {
           )}
         </CardContent>
       </Card>
+
+      <ConfirmDialog
+        open={!!deleting}
+        onOpenChange={(v) => !v && setDeleting(null)}
+        title={`Delete trip on ${deleting ? formatDate(deleting.trip_date) : ""}?`}
+        description={
+          deleting?.status === "in_progress"
+            ? "This trip is in progress. Deleting it removes it permanently; scans already recorded are kept but no longer linked to a trip."
+            : "This removes the scheduled trip permanently."
+        }
+        onConfirm={() => deleting && remove.mutate(deleting.id)}
+      />
     </div>
   );
 }
