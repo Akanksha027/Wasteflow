@@ -532,7 +532,7 @@ function BwgPage() {
                 latitude={form["latitude"] ? Number(form["latitude"]) : null}
                 longitude={form["longitude"] ? Number(form["longitude"]) : null}
                 markerLabel={form["qr_code"] ? `QR ${form["qr_code"]}` : "Dustbin"}
-                fillAddress
+                currentAddress={form["address"] ?? ""}
                 onChange={({ latitude, longitude, address }) =>
                   setForm((f) => ({
                     ...f,

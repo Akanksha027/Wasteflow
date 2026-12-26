@@ -122,15 +122,21 @@ function ScannerPage() {
   };
 
   const lookup = async (code: string) => {
-    const trimmed = code.trim();
+    const trimmed = code.trim().toUpperCase();
     if (!trimmed) return;
+    if (!/^[A-Z0-9_-]+$/.test(trimmed)) {
+      toast.error(`"${code.trim()}" is not a valid BWG or QR code`);
+      return;
+    }
     const { data, error } = await supabase
       .from("bwgs")
       .select("*, routes(id, route_code, name), employees(full_name)")
       .or(`qr_code.eq.${trimmed},bwg_code.eq.${trimmed}`)
+      .eq("is_archived", false)
+      .eq("status", "active")
       .maybeSingle();
     if (error || !data) {
-      toast.error(`No generator found for code "${trimmed}"`);
+      toast.error(`No active generator found for code "${trimmed}"`);
       return;
     }
     setBwg(data);

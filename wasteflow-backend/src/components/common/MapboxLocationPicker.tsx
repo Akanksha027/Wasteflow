@@ -1,23 +1,25 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent } from "react";
 import mapboxgl from "mapbox-gl";
 import "mapbox-gl/dist/mapbox-gl.css";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MapPin } from "lucide-react";
+import {
+  TIRUPATI,
+  parseCoordinates,
+  retrievePlace,
+  searchPlaces,
+  type LatLng,
+  type PlaceSuggestion,
+} from "@/lib/map-search";
 
 const MAPBOX_TOKEN =
   (import.meta as any).env?.VITE_MAPBOX_TOKEN?.trim?.() ||
   (typeof process !== "undefined" ? process.env?.VITE_MAPBOX_TOKEN?.trim?.() : "") ||
   "";
 
-// Tirupati default center
-const DEFAULT = { lat: 13.6288, lng: 79.4192 };
-
-type Suggestion = {
-  id: string;
-  place_name: string;
-  center: [number, number]; // [lng, lat]
-};
+/** Mapbox bills a search and its pick together when they share a session id. */
+const newSession = () => crypto.randomUUID();
 
 export type MapboxLocationValue = {
   latitude: number | null;
@@ -29,8 +31,8 @@ type Props = {
   latitude: number | null;
   longitude: number | null;
   onChange: (value: MapboxLocationValue) => void;
-  /** When true, selecting a search result also fills address text via onChange.address */
-  fillAddress?: boolean;
+  /** Text now in the form's Address box. A picked place never replaces what someone typed there. */
+  currentAddress: string;
   /** Shown on the pin so the QR stays attached to this exact point. */
   markerLabel?: string;
   className?: string;
@@ -40,7 +42,7 @@ export function MapboxLocationPicker({
   latitude,
   longitude,
   onChange,
-  fillAddress = true,
+  currentAddress,
   markerLabel,
   className,
 }: Props) {
@@ -49,17 +51,25 @@ export function MapboxLocationPicker({
   const markerRef = useRef<mapboxgl.Marker | null>(null);
   const attachRef = useRef<((lngLat: { lng: number; lat: number }) => void) | null>(null);
   const [query, setQuery] = useState("");
-  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
   const [searching, setSearching] = useState(false);
   const [openSug, setOpenSug] = useState(false);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [searchNote, setSearchNote] = useState<string | null>(null);
+  const sessionRef = useRef("");
+  if (!sessionRef.current) sessionRef.current = newSession();
+  /** Text put in the box by a pick, so it is not searched again. */
+  const pickedRef = useRef("");
+  const pickSeqRef = useRef(0);
+  const autoAddressRef = useRef("");
+  const currentAddressRef = useRef(currentAddress);
+  currentAddressRef.current = currentAddress;
 
   const [mapFailed, setMapFailed] = useState(false);
 
   const hasToken = Boolean(MAPBOX_TOKEN);
 
-  const lat = latitude != null && Number.isFinite(latitude) ? latitude : DEFAULT.lat;
-  const lng = longitude != null && Number.isFinite(longitude) ? longitude : DEFAULT.lng;
+  const lat = latitude != null && Number.isFinite(latitude) ? latitude : TIRUPATI.lat;
+  const lng = longitude != null && Number.isFinite(longitude) ? longitude : TIRUPATI.lng;
 
   useEffect(() => {
     if (!hasToken || !mapContainer.current || mapRef.current || mapFailed) return;
@@ -166,52 +176,102 @@ export function MapboxLocationPicker({
   }, [markerLabel]);
 
   useEffect(() => {
-    if (!hasToken) return;
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    if (query.trim().length < 2) {
+    const text = query.trim();
+    setSearchNote(null);
+    if (!hasToken || text.length < 2 || text === pickedRef.current) {
       setSuggestions([]);
+      setSearching(false);
       return;
     }
-    debounceRef.current = setTimeout(async () => {
+    const typed = parseCoordinates(text);
+    if (typed) {
+      const label = `${typed.lat}, ${typed.lng}`;
+      setSuggestions([
+        { id: "coordinates", name: `Pin at ${label}`, detail: "Exact coordinates", address: "", point: typed },
+      ]);
+      setSearching(false);
+      setOpenSug(true);
+      return;
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(async () => {
       setSearching(true);
       try {
-        const url =
-          `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(query.trim())}.json` +
-          `?access_token=${MAPBOX_TOKEN}&autocomplete=true&limit=6&country=in&types=address,poi,place,locality,neighborhood`;
-        const res = await fetch(url);
-        const json = await res.json();
-        const feats = (json?.features ?? []) as any[];
-        setSuggestions(
-          feats.map((f) => ({
-            id: f.id,
-            place_name: f.place_name as string,
-            center: f.center as [number, number],
-          })),
-        );
+        const found = await searchPlaces(text, MAPBOX_TOKEN, sessionRef.current, ctrl.signal);
+        if (ctrl.signal.aborted) return;
+        setSuggestions(found);
         setOpenSug(true);
-      } catch {
+        if (found.length === 0) {
+          setSearchNote("No match found. Paste the coordinates from Google Maps, or click the map to drop the pin.");
+        }
+      } catch (err) {
+        if (ctrl.signal.aborted) return;
+        console.error(err);
         setSuggestions([]);
+        setSearchNote("Search is not working right now. Paste coordinates, or click the map to drop the pin.");
       } finally {
-        setSearching(false);
+        if (!ctrl.signal.aborted) setSearching(false);
       }
     }, 280);
     return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
+      clearTimeout(timer);
+      ctrl.abort();
     };
   }, [query, hasToken]);
 
-  function pickSuggestion(s: Suggestion) {
-    const [pickLng, pickLat] = s.center;
-    setQuery(s.place_name);
+  /** Fills Address only when it is empty or still holds what an earlier pick put there. */
+  function addressToFill(address: string) {
+    if (!address) return {};
+    const current = currentAddressRef.current.trim();
+    if (current && current !== autoAddressRef.current) return {};
+    autoAddressRef.current = address.trim();
+    return { address };
+  }
+
+  function placePin(point: LatLng, address = "") {
+    onChange({
+      latitude: Number(point.lat.toFixed(6)),
+      longitude: Number(point.lng.toFixed(6)),
+      ...addressToFill(address),
+    });
+    attachRef.current?.(point);
+    mapRef.current?.flyTo({ center: [point.lng, point.lat], zoom: 16 });
+  }
+
+  function showPicked(text: string) {
+    pickedRef.current = text.trim();
+    setQuery(text);
     setOpenSug(false);
     setSuggestions([]);
-    onChange({
-      latitude: Number(pickLat.toFixed(6)),
-      longitude: Number(pickLng.toFixed(6)),
-      ...(fillAddress ? { address: s.place_name } : {}),
-    });
-    attachRef.current?.({ lng: pickLng, lat: pickLat });
-    mapRef.current?.flyTo({ center: [pickLng, pickLat], zoom: 16 });
+  }
+
+  async function pickSuggestion(s: PlaceSuggestion) {
+    if (s.point) {
+      showPicked(s.address || `${s.point.lat}, ${s.point.lng}`);
+      placePin(s.point, s.address);
+      return;
+    }
+    showPicked(s.address);
+    const pick = ++pickSeqRef.current;
+    try {
+      const point = await retrievePlace(s.id, MAPBOX_TOKEN, sessionRef.current);
+      if (pick === pickSeqRef.current) placePin(point, s.address);
+    } catch (err) {
+      console.error(err);
+      if (pick !== pickSeqRef.current) return;
+      setSearchNote("Could not get that place's location. Paste its coordinates, or click the map.");
+    } finally {
+      sessionRef.current = newSession();
+    }
+  }
+
+  function handlePaste(e: ClipboardEvent<HTMLInputElement>) {
+    const point = parseCoordinates(e.clipboardData.getData("text"));
+    if (!point) return;
+    e.preventDefault();
+    pickSeqRef.current += 1;
+    showPicked(`${point.lat}, ${point.lng}`);
+    placePin(point);
   }
 
   if (!hasToken || mapFailed) {
@@ -235,6 +295,7 @@ export function MapboxLocationPicker({
             <Input
               id="manual-lat"
               inputMode="decimal"
+              onPaste={handlePaste}
               value={latitude ?? ""}
               onChange={(e) =>
                 onChange({
@@ -250,6 +311,7 @@ export function MapboxLocationPicker({
             <Input
               id="manual-lng"
               inputMode="decimal"
+              onPaste={handlePaste}
               value={longitude ?? ""}
               onChange={(e) =>
                 onChange({
@@ -274,9 +336,20 @@ export function MapboxLocationPicker({
         </div>
         <Input
           className="pl-9"
-          placeholder="Search place, street, or landmark…"
+          placeholder="Search a place, or paste coordinates (13.6288, 79.4192)"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            pickedRef.current = "";
+            pickSeqRef.current += 1;
+            setQuery(e.target.value);
+          }}
+          onPaste={handlePaste}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter") return;
+            // Enter picks the top result instead of submitting the whole form.
+            e.preventDefault();
+            if (openSug && suggestions[0]) void pickSuggestion(suggestions[0]);
+          }}
           onFocus={() => suggestions.length && setOpenSug(true)}
           onBlur={() => setTimeout(() => setOpenSug(false), 180)}
           autoComplete="off"
@@ -292,15 +365,18 @@ export function MapboxLocationPicker({
                   type="button"
                   className="w-full px-3 py-2 text-left text-sm hover:bg-muted"
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => pickSuggestion(s)}
+                  onClick={() => void pickSuggestion(s)}
                 >
-                  {s.place_name}
+                  <span className="block font-medium">{s.name}</span>
+                  {s.detail ? <span className="block text-xs text-muted-foreground">{s.detail}</span> : null}
                 </button>
               </li>
             ))}
           </ul>
         ) : null}
       </div>
+
+      {searchNote ? <p className="text-xs text-destructive">{searchNote}</p> : null}
 
       <div ref={mapContainer} className="h-56 w-full overflow-hidden rounded-lg border sm:h-64" />
 

@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
-import { getBwgByQr, getLastCollection, getWasteTypes } from '../api';
+import { BwgLookupError, getBwgByQr, getLastCollection, getWasteTypes } from '../api';
 import { formatAccuracy, getCurrentLocation } from '../services/location';
 import { Bwg, LocationCoords, Route, CollectionTrip, StopWithStatus, WasteType } from '../types';
 import { Colors, Typography, Spacing, Radius } from '../theme';
@@ -63,13 +63,34 @@ export default function ScanScreen() {
     ).start();
   }
 
+  function showLookupError(err: unknown, qrData: string, override: boolean) {
+    const reason = err instanceof BwgLookupError ? err.reason : 'other';
+    const [title, message] =
+      reason === 'network'
+        ? ['No Connection', 'Could not check this code because the phone is offline or the signal is weak. The QR code itself may be fine.']
+        : reason === 'session'
+          ? ['Please Sign In Again', 'Your login has expired or cannot read bin details. Sign out, sign in again, then rescan.']
+          : ['Could Not Check Code', 'Something went wrong while checking this code. Try again, and tell your supervisor if it keeps happening.'];
+    Alert.alert(title, message, [
+      { text: 'Cancel', style: 'cancel', onPress: () => setScanning(false) },
+      { text: 'Try Again', onPress: () => void processScan(qrData, override) },
+    ]);
+  }
+
   async function processScan(qrData: string, override = false) {
     setScanning(true);
-    const fetchedBwg = await getBwgByQr(qrData);
+    // `scanning` stays true while an alert is open, so the camera cannot stack more alerts.
+    let fetchedBwg: Bwg | null;
+    try {
+      fetchedBwg = await getBwgByQr(qrData);
+    } catch (err) {
+      showLookupError(err, qrData, override);
+      return;
+    }
 
     if (!fetchedBwg) {
-      setScanning(false);
-      Alert.alert('Unknown QR Code', 'This QR code is not registered in the system.', [
+      const shown = qrData.trim().slice(0, 40);
+      Alert.alert('Unknown QR Code', `"${shown}" is not registered in the system.`, [
         { text: 'Try Again', onPress: () => setScanning(false) },
         { text: 'Enter Manually', onPress: () => { setManualEntry(true); setScanning(false); } },
       ]);

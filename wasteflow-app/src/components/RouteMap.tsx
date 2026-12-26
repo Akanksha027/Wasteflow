@@ -36,9 +36,9 @@ function kmBetween(a: LatLng, b: LatLng) {
 /** Stop refining the route's start point once a GPS reading is this precise (metres). */
 const ORIGIN_LOCK_M = 50;
 
-const BANGALORE: Region = {
-  latitude: 12.9716,
-  longitude: 77.5946,
+const TIRUPATI: Region = {
+  latitude: 13.6288,
+  longitude: 79.4192,
   latitudeDelta: 0.08,
   longitudeDelta: 0.08,
 };
@@ -131,7 +131,7 @@ export default function RouteMap({
   }, [origin, originNearRoute, stopPoints]);
 
   const initialRegion: Region = useMemo(() => {
-    if (stopPoints.length === 0) return BANGALORE;
+    if (stopPoints.length === 0) return TIRUPATI;
     const lats = stopPoints.map((p) => p.latitude);
     const lngs = stopPoints.map((p) => p.longitude);
     const minLat = Math.min(...lats);

@@ -201,14 +201,37 @@ export async function getRouteStops(routeId: string): Promise<RouteStop[]> {
   })) as RouteStop[];
 }
 
+export type BwgLookupReason = 'network' | 'session' | 'other';
+
+/** The code could not be checked. This is different from the code not being registered. */
+export class BwgLookupError extends Error {
+  reason: BwgLookupReason;
+  constructor(reason: BwgLookupReason, message: string) {
+    super(message);
+    this.name = 'BwgLookupError';
+    this.reason = reason;
+  }
+}
+
+/** Returns null only when the code is not registered; throws BwgLookupError if the lookup failed. */
 export async function getBwgByQr(qrCode: string): Promise<Bwg | null> {
-  const trimmed = qrCode.trim();
+  const trimmed = qrCode.trim().toUpperCase();
+  // Not one of our codes (e.g. a web link). Also keeps odd characters out of the filter below.
+  if (!/^[A-Z0-9_-]+$/.test(trimmed)) return null;
   const { data, error } = await supabase
     .from('bwgs')
     .select('*')
     .or(`qr_code.eq.${trimmed},bwg_code.eq.${trimmed}`)
     .maybeSingle();
-  if (error) return null;
+  if (error) {
+    console.warn('getBwgByQr error:', error.code, error.message);
+    if (isOfflineError(error)) throw new BwgLookupError('network', error.message);
+    // 42501 = not allowed to read, PGRST30x = login token missing or expired
+    if (error.code === '42501' || /^PGRST30/.test(error.code ?? '') || /jwt/i.test(error.message)) {
+      throw new BwgLookupError('session', error.message);
+    }
+    throw new BwgLookupError('other', error.message);
+  }
   return data;
 }
 
