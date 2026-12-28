@@ -133,7 +133,9 @@ function SettingsPage() {
               disabled={pending === 0}
               onClick={async () => {
                 const res = await flushQueue();
-                toast.success(`Synced ${res.synced} events${res.failed ? `, ${res.failed} failed` : ""}`);
+                toast[res.failed ? "warning" : "success"](
+                  `Synced ${res.synced} events${res.failed ? `, ${res.failed} still pending: ${res.reason}` : ""}`,
+                );
                 setPending(readQueue().length);
               }}
             >

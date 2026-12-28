@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { todayISO } from "@/lib/format";
 import {
@@ -28,7 +28,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useAuth, ROLE_LABELS } from "@/hooks/useAuth";
-import { readQueue, flushQueue } from "@/lib/offline-queue";
+import { readQueue, flushQueue, isOnline } from "@/lib/offline-queue";
 import { toast } from "sonner";
 
 type NavItem = { to: string; label: string; icon: typeof LayoutDashboard };
@@ -72,21 +72,40 @@ function useQueueCount() {
   return count;
 }
 
+/** How often waiting collections are retried and an "offline" is rechecked. */
+const SYNC_EVERY_MS = 30_000;
+
 function SyncStatus() {
+  const qc = useQueryClient();
   const pending = useQueueCount();
   const [online, setOnline] = useState(true);
   const [syncing, setSyncing] = useState(false);
 
   useEffect(() => {
-    const update = () => setOnline(navigator.onLine);
-    update();
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
-    return () => {
-      window.removeEventListener("online", update);
-      window.removeEventListener("offline", update);
+    let active = true;
+    const tick = async () => {
+      const up = await isOnline();
+      if (!active) return;
+      setOnline(up);
+      if (!up || readQueue().length === 0) return;
+      const res = await flushQueue();
+      if (res.synced > 0) {
+        toast.success(`Synced ${res.synced} waiting collection${res.synced === 1 ? "" : "s"}`);
+        void qc.invalidateQueries();
+      }
     };
-  }, []);
+    const run = () => void tick();
+    run();
+    const timer = window.setInterval(run, SYNC_EVERY_MS);
+    window.addEventListener("online", run);
+    window.addEventListener("offline", run);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("online", run);
+      window.removeEventListener("offline", run);
+    };
+  }, [qc]);
 
   if (online && pending === 0) return null;
 
@@ -94,14 +113,15 @@ function SyncStatus() {
     <Button
       size="sm"
       variant={online ? "secondary" : "destructive"}
-      disabled={syncing || !online}
+      disabled={syncing || pending === 0}
       onClick={async () => {
         setSyncing(true);
         const res = await flushQueue();
         setSyncing(false);
         toast[res.failed ? "warning" : "success"](
-          `Synced ${res.synced} record(s)${res.failed ? `, ${res.failed} still pending` : ""}`,
+          `Synced ${res.synced} record(s)${res.failed ? `, ${res.failed} still pending: ${res.reason}` : ""}`,
         );
+        if (res.synced > 0) void qc.invalidateQueries();
       }}
     >
       {online ? <RefreshCw className={cn("size-4", syncing && "animate-spin")} /> : <CloudOff className="size-4" />}

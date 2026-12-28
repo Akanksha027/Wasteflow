@@ -4,7 +4,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, CameraOff, Search, MapPin, CheckCircle2, Loader2, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { tripHasFilter } from "@/lib/trips";
 import { PageHeader } from "@/components/common/PageHeader";
 import { DustbinPinMap } from "@/components/common/DustbinPinMap";
 import { StatusBadge } from "@/components/common/StatusBadge";
@@ -16,7 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { captureGeo, type GeoFix } from "@/lib/geo";
-import { enqueue, submitCollection } from "@/lib/offline-queue";
+import { enqueue, isAlreadyCollected, submitCollection } from "@/lib/offline-queue";
 import { kg, todayISO, formatDateTime, coords, titleCase } from "@/lib/format";
 import { useAuth } from "@/hooks/useAuth";
 import { qk } from "@/lib/api";
@@ -48,9 +47,11 @@ type Step = "scan" | "verify" | "checklist" | "done";
 
 const SIGN_IN_AGAIN = "Your login has expired. Sign out, sign in again, then rescan.";
 
+const NETWORK_ERROR = /failed to fetch|networkerror|load failed/i;
+
 /** The code could not be checked. This is different from the code not being registered. */
 function lookupErrorMessage(error: { code?: string; message: string }) {
-  if (!navigator.onLine || /failed to fetch|networkerror|load failed/i.test(error.message)) {
+  if (NETWORK_ERROR.test(error.message)) {
     return "No connection. The code could not be checked, and the QR itself may be fine.";
   }
   // 42501 = not allowed to read, PGRST30x = login token missing or expired
@@ -216,40 +217,13 @@ function ScannerPage() {
     }
     setSubmitting(true);
     const now = new Date().toISOString();
-    let operatorId: string | null = null;
-    let tripId: string | null = null;
-    let vehicleId: string | null = null;
-    if (user?.id) {
-      const { data: emp } = await supabase
-        .from("employees")
-        .select("id, assigned_vehicle_id, assigned_route_id")
-        .eq("user_id", user.id)
-        .maybeSingle();
-      operatorId = emp?.id ?? null;
-      if (operatorId) {
-        const findTrip = (byAnyDriver: boolean) => {
-          const q = supabase.from("collection_trips").select("id, vehicle_id").eq("trip_date", todayISO());
-          return (byAnyDriver ? q.or(tripHasFilter("driver", operatorId!)) : q.eq("driver_id", operatorId!))
-            .in("status", ["in_progress", "not_started"])
-            .order("created_at", { ascending: false })
-            .limit(1)
-            .maybeSingle();
-        };
-        let { data: trip, error: tripErr } = await findTrip(true);
-        // Before the driver_ids migration is applied, fall back to the single driver column.
-        if (tripErr) ({ data: trip } = await findTrip(false));
-        tripId = trip?.id ?? null;
-        vehicleId = trip?.vehicle_id ?? emp?.assigned_vehicle_id ?? null;
-      }
-    }
     const payload = {
+      user_id: user?.id ?? null,
       event: {
+        id: crypto.randomUUID(),
         event_date: todayISO(),
         bwg_id: bwg.id,
         route_id: bwg.route_id,
-        operator_id: operatorId,
-        trip_id: tripId,
-        vehicle_id: vehicleId,
         scanned_at: now,
         completed_at: now,
         latitude: geo?.latitude ?? null,
@@ -264,6 +238,7 @@ function ScannerPage() {
       items: Object.entries(quantities)
         .filter(([, v]) => parseFloat(v) > 0)
         .map(([waste_type_id, v]) => ({
+          id: crypto.randomUUID(),
           waste_type_id,
           quantity: parseFloat(v),
           unit,
@@ -279,37 +254,29 @@ function ScannerPage() {
     };
 
     try {
-      if (typeof navigator !== "undefined" && !navigator.onLine) throw new Error("offline");
       await submitCollection(payload);
-      await supabase.from("gps_events").insert({
-        event_type: "collection_completed",
-        bwg_id: bwg.id,
-        trip_id: tripId,
-        vehicle_id: vehicleId,
-        employee_id: operatorId,
-        latitude: geo?.latitude ?? null,
-        longitude: geo?.longitude ?? null,
-        accuracy_m: geo?.accuracy_m ?? null,
-      } as never);
-      if (tripId) {
-        const { data: events } = await supabase.from("collection_events").select("total_kg").eq("trip_id", tripId);
-        const total = (events ?? []).reduce((sum, e) => sum + Number(e.total_kg ?? 0), 0);
-        await supabase.from("collection_trips").update({ total_collected_kg: total } as never).eq("id", tripId);
-      }
       setResult({ synced: true });
+      setStep("done");
       toast.success("Collection submitted");
       void qc.invalidateQueries();
     } catch (err: any) {
+      if (isAlreadyCollected(err)) {
+        // Retrying cannot fix this one, so leave the form open instead of queueing it.
+        toast.error("Not saved: this stop already has a collection today.");
+        void qc.invalidateQueries({ queryKey: ["scan-today", bwg.id] });
+        return;
+      }
+      console.warn("Collection not saved yet:", err);
       enqueue({ localId: crypto.randomUUID(), createdAt: now, payload });
       setResult({ synced: false });
+      setStep("done");
       toast.warning(
-        err?.message === "offline"
-          ? "You're offline — collection queued locally and will sync automatically."
-          : "Save failed — collection queued locally for retry.",
+        NETWORK_ERROR.test(err?.message ?? "")
+          ? "No connection. The collection is kept on this device and will sync automatically."
+          : "Could not save. The collection is kept on this device and will be retried automatically.",
       );
     } finally {
       setSubmitting(false);
-      setStep("done");
     }
   };
 
@@ -557,7 +524,7 @@ function ScannerPage() {
             <p className="max-w-sm text-sm text-muted-foreground">
               {result?.synced
                 ? "Synced to the server with GPS and timestamp."
-                : "Saved on this device. It will sync from the top bar when you are back online."}
+                : "Saved on this device. It will sync automatically while this app is open."}
             </p>
             <Button onClick={reset}>Scan next generator</Button>
           </CardContent>
