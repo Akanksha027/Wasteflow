@@ -12,6 +12,17 @@ export type PlaceSuggestion = {
   point?: LatLng;
 };
 
+/** Straight-line distance from Tirupati, in km. */
+export function kmFromTirupati(p: LatLng): number {
+  const rad = Math.PI / 180;
+  const h =
+    Math.sin(((p.lat - TIRUPATI.lat) * rad) / 2) ** 2 +
+    Math.cos(p.lat * rad) *
+      Math.cos(TIRUPATI.lat * rad) *
+      Math.sin(((p.lng - TIRUPATI.lng) * rad) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
 const inIndia = (p: LatLng) => p.lat >= 6 && p.lat <= 38 && p.lng >= 68 && p.lng <= 98;
 
 /**

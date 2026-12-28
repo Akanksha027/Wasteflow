@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { MapPin } from "lucide-react";
 import {
   TIRUPATI,
+  kmFromTirupati,
   parseCoordinates,
   retrievePlace,
   searchPlaces,
@@ -17,6 +18,9 @@ const MAPBOX_TOKEN =
   (import.meta as any).env?.VITE_MAPBOX_TOKEN?.trim?.() ||
   (typeof process !== "undefined" ? process.env?.VITE_MAPBOX_TOKEN?.trim?.() : "") ||
   "";
+
+/** A pin further out than this is probably a same-named place in another city. */
+const FAR_KM = 50;
 
 /** Mapbox bills a search and its pick together when they share a session id. */
 const newSession = () => crypto.randomUUID();
@@ -274,6 +278,15 @@ export function MapboxLocationPicker({
     placePin(point);
   }
 
+  const pinKm =
+    latitude != null && longitude != null ? kmFromTirupati({ lat: latitude, lng: longitude }) : 0;
+  const farNote =
+    pinKm > FAR_KM ? (
+      <p className="text-xs text-destructive">
+        This pin is about {Math.round(pinKm).toLocaleString("en-IN")} km from Tirupati. Check that it is the right place.
+      </p>
+    ) : null;
+
   if (!hasToken || mapFailed) {
     return (
       <div className={`space-y-2 rounded-lg border border-dashed p-4 ${className ?? ""}`}>
@@ -323,6 +336,7 @@ export function MapboxLocationPicker({
             />
           </div>
         </div>
+        {farNote}
       </div>
     );
   }
@@ -377,6 +391,7 @@ export function MapboxLocationPicker({
       </div>
 
       {searchNote ? <p className="text-xs text-destructive">{searchNote}</p> : null}
+      {farNote}
 
       <div ref={mapContainer} className="h-56 w-full overflow-hidden rounded-lg border sm:h-64" />
 

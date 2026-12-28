@@ -46,6 +46,20 @@ const CHECKLIST = [
 
 type Step = "scan" | "verify" | "checklist" | "done";
 
+const SIGN_IN_AGAIN = "Your login has expired. Sign out, sign in again, then rescan.";
+
+/** The code could not be checked. This is different from the code not being registered. */
+function lookupErrorMessage(error: { code?: string; message: string }) {
+  if (!navigator.onLine || /failed to fetch|networkerror|load failed/i.test(error.message)) {
+    return "No connection. The code could not be checked, and the QR itself may be fine.";
+  }
+  // 42501 = not allowed to read, PGRST30x = login token missing or expired
+  if (error.code === "42501" || /^PGRST30/.test(error.code ?? "") || /jwt/i.test(error.message)) {
+    return SIGN_IN_AGAIN;
+  }
+  return "Something went wrong while checking this code. Try again.";
+}
+
 function ScannerPage() {
   const qc = useQueryClient();
   const { isManager, user } = useAuth();
@@ -135,8 +149,15 @@ function ScannerPage() {
       .eq("is_archived", false)
       .eq("status", "active")
       .maybeSingle();
-    if (error || !data) {
-      toast.error(`No active generator found for code "${trimmed}"`);
+    if (error) {
+      console.warn("Scan lookup failed:", error.code, error.message);
+      toast.error(lookupErrorMessage(error));
+      return;
+    }
+    if (!data) {
+      // Once the login is gone the database returns no rows rather than an error.
+      const { data: auth } = await supabase.auth.getSession();
+      toast.error(auth.session ? `No active generator found for code "${trimmed}"` : SIGN_IN_AGAIN);
       return;
     }
     setBwg(data);
