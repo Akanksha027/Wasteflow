@@ -35,6 +35,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { kg, tonnes, pct, todayISO, daysAgoISO, formatDateTime, coords, currency } from "@/lib/format";
+import { formatDistance } from "@/lib/geofence";
 import { generateDailyBoard } from "@/lib/ops";
 import { qk } from "@/lib/api";
 import { tripRouteIds, tripVehicleIds } from "@/lib/trips";
@@ -429,6 +430,11 @@ function DashboardPage() {
                       <TableCell className="whitespace-nowrap">{formatDateTime(e.scanned_at)}</TableCell>
                       <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
                         {coords(e.latitude, e.longitude)}
+                        {e.checklist?.geofence?.status === "outside" ? (
+                          <span className="mt-1 block w-fit rounded-full border border-warning/50 bg-warning/15 px-2 py-0.5 font-medium text-foreground">
+                            {formatDistance(e.checklist.geofence.distance_m)} from pin
+                          </span>
+                        ) : null}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">{kg(e.total_kg)}</TableCell>
                       <TableCell className="max-w-[180px] text-xs text-muted-foreground">

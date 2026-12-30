@@ -15,6 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { captureGeo, type GeoFix } from "@/lib/geo";
+import { GEOFENCE_M, checkGeofence, formatDistance, geofenceNote } from "@/lib/geofence";
 import { enqueue, isAlreadyCollected, submitCollection } from "@/lib/offline-queue";
 import { kg, todayISO, formatDateTime, coords, titleCase } from "@/lib/format";
 import { useAuth } from "@/hooks/useAuth";
@@ -66,6 +67,8 @@ function ScannerPage() {
   const { isManager, user } = useAuth();
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  /** Goes up with each scan, so a slow GPS reading cannot land on the next dustbin. */
+  const scanRef = useRef(0);
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [manualCode, setManualCode] = useState("");
@@ -77,6 +80,7 @@ function ScannerPage() {
   const [unit, setUnit] = useState<"kg" | "t">("kg");
   const [remarks, setRemarks] = useState("");
   const [override, setOverride] = useState(false);
+  const [awayReason, setAwayReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<{ synced: boolean } | null>(null);
 
@@ -161,9 +165,12 @@ function ScannerPage() {
       toast.error(auth.session ? `No active generator found for code "${trimmed}"` : SIGN_IN_AGAIN);
       return;
     }
+    const scan = ++scanRef.current;
     setBwg(data);
+    setGeo(null);
     setStep("verify");
-    const fix = await captureGeo();
+    const fix = await captureGeo(6000);
+    if (scan !== scanRef.current) return;
     setGeo(fix);
     setChecks((c) => ({ ...c, gps_captured: fix.latitude != null }));
     if (fix.error) toast.warning(fix.error);
@@ -193,17 +200,21 @@ function ScannerPage() {
   });
 
   const duplicate = !!existing.data?.today;
+  const fence = bwg && geo ? checkGeofence(bwg, geo) : null;
+  const tooFar = fence?.status === "outside";
 
   const total = Object.values(quantities).reduce((a, v) => a + (parseFloat(v) || 0), 0);
   const totalKg = unit === "t" ? total * 1000 : total;
 
   const reset = () => {
+    scanRef.current += 1;
     setBwg(null);
     setGeo(null);
     setChecks({ arrived: true, qr_scanned: true });
     setQuantities({});
     setRemarks("");
     setOverride(false);
+    setAwayReason("");
     setResult(null);
     setStep("scan");
     setManualCode("");
@@ -229,10 +240,13 @@ function ScannerPage() {
         latitude: geo?.latitude ?? null,
         longitude: geo?.longitude ?? null,
         accuracy_m: geo?.accuracy_m ?? null,
-        checklist: checks,
+        checklist: {
+          ...checks,
+          geofence: fence ? { ...fence, reason: tooFar ? awayReason.trim() : null } : null,
+        },
         total_kg: totalKg,
         status: checks["completed"] ? "collected" : "partially_collected",
-        remarks: remarks || null,
+        remarks: [fence && tooFar ? geofenceNote(fence, awayReason) : "", remarks.trim()].filter(Boolean).join(" | ") || null,
         is_override: duplicate && override,
       },
       items: Object.entries(quantities)
@@ -384,6 +398,37 @@ function ScannerPage() {
               <span className="ml-auto text-xs text-muted-foreground">{formatDateTime(geo?.capturedAt)}</span>
             </div>
 
+            {!fence ? (
+              <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" /> Checking your distance from this dustbin…
+              </p>
+            ) : fence.status === "inside" ? (
+              <p className="text-sm text-success">
+                You are {formatDistance(fence.distance_m)} from this dustbin's pin.
+              </p>
+            ) : fence.status === "outside" ? (
+              <div className="space-y-2 rounded-md border border-warning/50 bg-warning/10 p-3">
+                <p className="text-sm font-medium">
+                  You are {formatDistance(fence.distance_m)} from this dustbin's pin. The limit is {GEOFENCE_M} m.
+                </p>
+                <Label htmlFor="away-reason" className="text-sm">
+                  Why are you scanning from here?
+                </Label>
+                <Input
+                  id="away-reason"
+                  value={awayReason}
+                  maxLength={200}
+                  placeholder="e.g. Bin moved to the back gate"
+                  onChange={(e) => setAwayReason(e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  You can still record this collection. Your supervisor will see the distance and reason.
+                </p>
+              </div>
+            ) : fence.status === "no_gps" ? (
+              <p className="text-sm text-muted-foreground">Distance not checked: this phone's location is unavailable.</p>
+            ) : null}
+
             <DustbinPinMap
               pins={[
                 {
@@ -427,7 +472,7 @@ function ScannerPage() {
             <Button
               className="w-full"
               size="lg"
-              disabled={duplicate && !override}
+              disabled={!fence || (duplicate && !override) || (tooFar && !awayReason.trim())}
               onClick={() => setStep("checklist")}
             >
               Continue to checklist

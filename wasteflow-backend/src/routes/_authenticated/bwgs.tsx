@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil, Trash2, Archive, Printer, QrCode, Download, Loader2 } from "lucide-react";
+import { Plus, Pencil, Trash2, Archive, Printer, QrCode, Download, Loader2, MapPinOff, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader, LoadingRows, EmptyState } from "@/components/common/PageHeader";
@@ -10,9 +10,11 @@ import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import {
   PrintableBwgQrSheet,
   BwgQrLabelCard,
-  downloadQrPng,
+  downloadQrLabels,
+  printQrLabels,
   type BwgQrLabel,
 } from "@/components/common/PrintableBwgQr";
+import { BwgImportDialog } from "@/components/common/BwgImportDialog";
 import { MapboxLocationPicker } from "@/components/common/MapboxLocationPicker";
 import { DustbinPinMap } from "@/components/common/DustbinPinMap";
 import { Button } from "@/components/ui/button";
@@ -90,12 +92,16 @@ const empty = {
   notes: "",
 };
 
+const isUnpinned = (b: any) => b.latitude == null || b.longitude == null;
+
 function BwgPage() {
   const qc = useQueryClient();
   const { isManager, isAdmin } = useAuth();
   const [search, setSearch] = useState("");
   const [routeFilter, setRouteFilter] = useState("all");
   const [open, setOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [unpinnedOnly, setUnpinnedOnly] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [form, setForm] = useState<Record<string, string>>(empty);
   const [wasteCodes, setWasteCodes] = useState<string[]>([]);
@@ -142,9 +148,10 @@ function BwgPage() {
       const matchesSearch =
         !q ||
         [b.name, b.bwg_code, b.qr_code, b.ward, b.category].some((f: string) => (f ?? "").toLowerCase().includes(q));
-      return matchesRoute && matchesSearch;
+      return matchesRoute && matchesSearch && (!unpinnedOnly || isUnpinned(b));
     });
-  }, [bwgs.data, routeFilter, search]);
+  }, [bwgs.data, routeFilter, search, unpinnedOnly]);
+  const unpinnedCount = (bwgs.data ?? []).filter(isUnpinned).length;
 
   const openEdit = (row: any) => {
     setEditing(row);
@@ -342,6 +349,16 @@ function BwgPage() {
               Export CSV
             </Button>
             {isManager ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!bwgs.data || !routes.data || !wasteTypes.data}
+                onClick={() => setImporting(true)}
+              >
+                <Upload className="size-4" /> Upload Excel / CSV
+              </Button>
+            ) : null}
+            {isManager ? (
               <Button size="sm" asChild>
                 <Link to="/bwgs/new">
                   <Plus className="size-4" /> Add dustbin
@@ -391,6 +408,16 @@ function BwgPage() {
                 ))}
               </SelectContent>
             </Select>
+            {unpinnedCount > 0 || unpinnedOnly ? (
+              <Button
+                size="sm"
+                variant={unpinnedOnly ? "default" : "outline"}
+                aria-pressed={unpinnedOnly}
+                onClick={() => setUnpinnedOnly((v) => !v)}
+              >
+                <MapPinOff className="size-4" /> Needs pin ({unpinnedCount})
+              </Button>
+            ) : null}
             <span className="text-sm text-muted-foreground">{filtered.length} generators</span>
           </div>
 
@@ -680,7 +707,7 @@ function BwgPage() {
                 <Button
                   className="w-full"
                   onClick={() =>
-                    void downloadQrPng(createdLabel.qr_code, createdLabel.qr_code).then(() =>
+                    void downloadQrLabels([createdLabel]).then(() =>
                       toast.success("QR image downloaded"),
                     )
                   }
@@ -690,11 +717,7 @@ function BwgPage() {
                 <Button
                   className="w-full"
                   variant="outline"
-                  onClick={() => {
-                    setPrintLabels([createdLabel]);
-                    setCreatedLabel(null);
-                    setTimeout(() => window.print(), 250);
-                  }}
+                  onClick={() => void printQrLabels([createdLabel])}
                 >
                   <Printer className="size-4" /> Print label
                 </Button>
@@ -724,7 +747,7 @@ function BwgPage() {
               <Button
                 variant="secondary"
                 onClick={() =>
-                  void downloadQrPng(printLabels[0].qr_code, printLabels[0].qr_code).then(() =>
+                  void downloadQrLabels(printLabels).then(() =>
                     toast.success("QR image downloaded"),
                   )
                 }
@@ -735,23 +758,30 @@ function BwgPage() {
               <Button
                 variant="secondary"
                 onClick={() =>
-                  void (async () => {
-                    for (const b of printLabels) {
-                      await downloadQrPng(b.qr_code, b.qr_code);
-                    }
-                    toast.success(`Downloaded ${printLabels.length} QR images`);
-                  })()
+                  void downloadQrLabels(printLabels).then(() =>
+                    toast.success(`Downloaded ${printLabels.length} QR images as a zip`),
+                  )
                 }
               >
-                <Download className="size-4" /> Download all PNGs
+                <Download className="size-4" /> Download all (zip)
               </Button>
             ) : null}
-            <Button onClick={() => window.print()}>
+            <Button onClick={() => printLabels && void printQrLabels(printLabels)}>
               <Printer className="size-4" /> Print
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <BwgImportDialog
+        open={importing}
+        onOpenChange={setImporting}
+        context={{
+          existing: (bwgs.data ?? []) as any[],
+          routes: (routes.data ?? []) as any[],
+          wasteTypes: (wasteTypes.data ?? []) as any[],
+        }}
+      />
 
       <ConfirmDialog
         open={!!confirm}

@@ -17,6 +17,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { submitCollectionBundle, getWasteTypes, getTodayEventForBwg } from '../api';
 import { formatAccuracy } from '../services/location';
+import { GEOFENCE_M, checkGeofence, formatDistance, geofenceNote } from '../services/geofence';
 import { Bwg, Route, CollectionTrip, StopWithStatus, LocationCoords, WasteType } from '../types';
 import { Colors, Typography, Spacing, Radius, WASTE_TYPE_COLORS, WASTE_TYPE_NAMES } from '../theme';
 
@@ -40,10 +41,14 @@ export default function WeightEntryScreen() {
 
   const [weights, setWeights] = useState<Record<string, string>>({});
   const [remarks, setRemarks] = useState('');
+  const [awayReason, setAwayReason] = useState('');
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [wasteTypes, setWasteTypes] = useState<WasteType[]>([]);
   const [loadingTypes, setLoadingTypes] = useState(true);
+
+  const fence = checkGeofence(bwg, location);
+  const tooFar = fence.status === 'outside';
 
   useEffect(() => {
     getWasteTypes().then((types) => {
@@ -81,6 +86,10 @@ export default function WeightEntryScreen() {
   async function handleSubmit() {
     if (!hasAnyWeight()) {
       Alert.alert('Weight Required', 'Please enter the weight for at least one waste type.');
+      return;
+    }
+    if (tooFar && !awayReason.trim()) {
+      Alert.alert('Reason Required', `You are ${formatDistance(fence.distance_m)} from this bin. Please say why you are scanning from here.`);
       return;
     }
 
@@ -122,7 +131,8 @@ export default function WeightEntryScreen() {
         operatorId: employeeId,
         location,
         totalKg,
-        remarks: remarks.trim() || undefined,
+        remarks: [tooFar ? geofenceNote(fence, awayReason) : '', remarks.trim()].filter(Boolean).join(' | ') || undefined,
+        geofence: { ...fence, reason: tooFar ? awayReason.trim() : null },
         photoUri,
         status: 'collected',
         isOverride: override,
@@ -200,7 +210,9 @@ export default function WeightEntryScreen() {
               <Text style={styles.gpsLabel}>GPS Location</Text>
               <Text style={styles.gpsValue}>
                 {location
-                  ? `Captured • Accuracy ${formatAccuracy(location.accuracy)}`
+                  ? `Captured • Accuracy ${formatAccuracy(location.accuracy)}${
+                      fence.distance_m != null ? ` • ${formatDistance(fence.distance_m)} from bin` : ''
+                    }`
                   : 'Location unavailable'}
               </Text>
             </View>
@@ -210,6 +222,26 @@ export default function WeightEntryScreen() {
               </Text>
             </View>
           </View>
+
+          {tooFar && (
+            <View style={styles.awayCard}>
+              <Text style={styles.awayTitle}>
+                You are {formatDistance(fence.distance_m)} from this bin. The limit is {GEOFENCE_M} m.
+              </Text>
+              <Text style={styles.awayHint}>
+                You can still submit. Your supervisor will see the distance and your reason.
+              </Text>
+              <TextInput
+                style={styles.awayInput}
+                value={awayReason}
+                onChangeText={setAwayReason}
+                maxLength={200}
+                placeholder="Why are you scanning from here?"
+                placeholderTextColor={Colors.textDisabled}
+                accessibilityLabel="Reason for scanning away from the bin"
+              />
+            </View>
+          )}
 
           {/* Weight inputs */}
           <Text style={styles.sectionTitle}>Waste Weight by Type</Text>
@@ -359,6 +391,17 @@ const styles = StyleSheet.create({
   gpsLabel: { color: Colors.textTertiary, fontSize: Typography.fontSize.xs, marginBottom: 2 },
   gpsValue: { color: Colors.textSecondary, fontSize: Typography.fontSize.sm },
   gpsStatus: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+
+  awayCard: {
+    backgroundColor: Colors.warningBg, borderRadius: Radius.md, borderWidth: 1, borderColor: Colors.warning,
+    padding: Spacing.base, marginBottom: Spacing.xl,
+  },
+  awayTitle: { color: Colors.warning, fontSize: Typography.fontSize.base, fontWeight: Typography.fontWeight.bold },
+  awayHint: { color: Colors.textSecondary, fontSize: Typography.fontSize.sm, marginTop: Spacing.xs, marginBottom: Spacing.md },
+  awayInput: {
+    backgroundColor: Colors.card, borderRadius: Radius.md, borderWidth: 1, borderColor: Colors.border,
+    color: Colors.textPrimary, fontSize: Typography.fontSize.base, padding: Spacing.md,
+  },
 
   sectionTitle: {
     color: Colors.textSecondary, fontSize: Typography.fontSize.xs, fontWeight: Typography.fontWeight.semibold,

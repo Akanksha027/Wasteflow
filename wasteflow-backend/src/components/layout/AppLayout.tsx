@@ -9,6 +9,7 @@ import {
   ClipboardCheck,
   Building2,
   Route as RouteIcon,
+  UserCheck,
   Users,
   Truck,
   Fuel,
@@ -31,7 +32,7 @@ import { useAuth, ROLE_LABELS } from "@/hooks/useAuth";
 import { readQueue, flushQueue, isOnline } from "@/lib/offline-queue";
 import { toast } from "sonner";
 
-type NavItem = { to: string; label: string; icon: typeof LayoutDashboard };
+type NavItem = { to: string; label: string; icon: typeof LayoutDashboard; managerOnly?: boolean };
 
 const NAV: NavItem[] = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -41,6 +42,7 @@ const NAV: NavItem[] = [
   { to: "/bwgs", label: "Dustbins & QR", icon: Building2 },
   { to: "/routes", label: "Routes & Stops", icon: RouteIcon },
   { to: "/employees", label: "Staff & Drivers", icon: Users },
+  { to: "/attendance", label: "Staff Attendance", icon: UserCheck, managerOnly: true },
   { to: "/vehicles", label: "Vehicles", icon: Truck },
   { to: "/diesel", label: "Diesel / Fuel Log", icon: Fuel },
   { to: "/waybills", label: "Transport Waybills", icon: FileText },
@@ -163,7 +165,7 @@ export function AppLayout() {
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const { user, primaryRole, signOut } = useAuth();
+  const { user, primaryRole, isManager, signOut } = useAuth();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
   useEffect(() => {
@@ -199,7 +201,7 @@ export function AppLayout() {
         </button>
       </div>
       <div className="flex-1 space-y-0.5 overflow-y-auto p-2">
-        {NAV.map((item) => (
+        {NAV.filter((item) => !item.managerOnly || isManager).map((item) => (
           <Link
             key={item.to}
             to={item.to}

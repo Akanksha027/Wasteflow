@@ -7,7 +7,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/common/PageHeader";
 import {
   BwgQrLabelCard,
-  downloadQrPng,
+  downloadQrLabels,
+  printQrLabels,
   type BwgQrLabel,
 } from "@/components/common/PrintableBwgQr";
 import { MapboxLocationPicker } from "@/components/common/MapboxLocationPicker";
@@ -319,14 +320,14 @@ function NewBwgPage() {
         <div className="flex flex-col gap-2">
           <Button
             onClick={() =>
-              void downloadQrPng(createdLabel.qr_code, `${createdLabel.bwg_code}-qr.png`).then(() =>
+              void downloadQrLabels([createdLabel]).then(() =>
                 toast.success("QR image downloaded"),
               )
             }
           >
             <Download className="size-4" /> Download QR PNG
           </Button>
-          <Button variant="outline" onClick={() => window.print()}>
+          <Button variant="outline" onClick={() => void printQrLabels([createdLabel])}>
             <Printer className="size-4" /> Print label
           </Button>
           <Button variant="secondary" onClick={goBack}>

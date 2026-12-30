@@ -1,4 +1,5 @@
 // src/api/index.ts
+import type { GeofenceCheck } from '../services/geofence';
 import { supabase } from '../lib/supabase';
 import {
   Employee,
@@ -556,6 +557,7 @@ export async function submitCollectionBundle(params: {
   photoUri?: string | null;
   status?: string;
   isOverride?: boolean;
+  geofence?: (GeofenceCheck & { reason: string | null }) | null;
   items: Array<{ waste_type_id: string; quantity_kg: number; code?: string }>;
 }): Promise<{ id: string; queued: boolean } | null> {
   const eventId = newId();
@@ -587,7 +589,10 @@ export async function submitCollectionBundle(params: {
     remarks: params.remarks ?? null,
     photo_url: photoUrl,
     is_override: params.isOverride ?? false,
-    checklist: buildChecklist({ location: params.location, weights: weightMap }),
+    checklist: {
+      ...buildChecklist({ location: params.location, weights: weightMap }),
+      geofence: params.geofence ?? null,
+    },
   };
 
   const items = params.items.map((item) => ({
